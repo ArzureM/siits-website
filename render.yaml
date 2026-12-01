@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: siits-submissions
+    runtime: python
+    plan: starter
+    numInstances: 1
+    autoDeployTrigger: "off"
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python production.py
+    healthCheckPath: /healthz
+    disk:
+      name: siits-private-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: SIITS_DB
+        value: /var/data/siits/submissions.sqlite3
+      - key: SIITS_ADMIN_KEY
+        generateValue: true
+      - key: SIITS_SITE_ORIGIN
+        sync: false
+      - key: SIITS_REGISTRATION_ENABLED
+        value: "0"
+      - key: SIITS_POSTERS_ENABLED
+        value: "0"
