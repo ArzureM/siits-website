@@ -1,35 +1,74 @@
 # SIITS 2027
 
-The Southeast Innovative and Immersive Technologies Summit is a student-led conference at Clemson University. This site publishes conference information, accepts RSVPs and poster submissions, and gives organizers private access to submissions and exports.
+Website for the Southeast Innovative and Immersive Technologies Summit (SIITS), a student-led conference taking place at Clemson University on March 27, 2027.
 
-## Local development
+The website provides conference information, event schedules, speaker profiles, registration, and research poster submissions. It also includes a dashboard for organizers to manage submissions.
 
-Use Python 3.11 or newer and Node.js 20 or newer. The local backend uses the Python standard library and SQLite. The frontend uses HTML, CSS, JavaScript, SVG, and Canvas.
+## Tech Stack
+
+- HTML, CSS, and JavaScript
+- Canvas and SVG for interactive visuals
+- Python and SQLite for the backend
+- Netlify and Render for hosting
+
+## Getting Started
+
+Make sure you have Python 3.11+ and Node.js 20+ installed.
+
+Run the following command from the project directory:
 
 ```sh
 python server.py
 ```
 
-Open http://localhost:8000. On Windows, you can also run `Start Conference.cmd`. Use `.env.example` as a variable reference and set values in the process environment before starting the server. The server starts intake closed. For organizer access, set a local `SIITS_ADMIN_KEY` or use the temporary key displayed in an interactive terminal. Keep SMTP unset during local testing. Set `SIITS_DB` to a separate database when testing submissions.
+Open http://localhost:8000 in your browser.
 
-## Project structure
+Windows users can also run `Start Conference.cmd`.
 
-| Files | Purpose |
+Refer to `.env.example` for environment variables. Registration and poster submissions are closed by default. For local organizer access, set `SIITS_ADMIN_KEY` or use the temporary key provided in the terminal.
+
+## Project Structure
+
+| File | Description |
 | --- | --- |
-| `index.html`, `styles.css`, `app.js`, `hero-mesh.mjs` | Conference page, styles, interactions, and hero renderer |
-| `conference.json` | Configurable registration and poster dates |
-| `server.py`, `production.py` | Local Python server and production Waitress entry point |
-| `db_maintenance.py`, `test_*.py` | SQLite backup and restore, plus regression tests |
-| `build.mjs`, `netlify.toml`, `render.yaml` | Static build, Netlify frontend, and Render backend |
+| `index.html` | Main website |
+| `styles.css` | Styling and responsive layouts |
+| `app.js` | Website interactions |
+| `hero-mesh.mjs` | Interactive hero animation |
+| `conference.json` | Registration and submission dates |
+| `server.py` | Local backend |
+| `production.py` | Production backend |
+| `db_maintenance.py` | Database backup and recovery |
+| `build.mjs` | Production build |
 
-## Checks and deployment
+## Testing
 
-Run `node checks.cjs` for JavaScript syntax checks and the backend tests. Run `node build.mjs` to generate `dist`. Tests use temporary databases and mock SMTP.
+Run the syntax checks and backend tests:
 
-Netlify serves the static build and proxies `/api/*` to the Render service after the HTTPS origins are configured. Render installs the single dependency in `requirements.txt` and stores SQLite and private poster PDFs on its persistent disk. Follow the [production deployment guide](docs/production-deployment.md) for environment setup, backups, staging, and security.
+```sh
+node checks.cjs
+```
+
+To generate a production build:
+
+```sh
+node build.mjs
+```
+
+Use a separate database through `SIITS_DB` when manually testing submissions. Leave SMTP unset during local development.
+
+## Deployment
+
+The frontend is configured for Netlify, with the Python backend hosted separately on Render.
+
+See the [deployment guide](docs/production-deployment.md) for configuration and setup.
 
 ## Contributing
 
-Use a short branch and open a focused pull request. Include test results, plus desktop and mobile screenshots for visual changes. Store development evidence outside the repository. Keep secrets, database files, and submissions out of Git.
+Create a separate branch for your changes and submit a pull request when ready. Test visual changes on both desktop and mobile before submitting.
 
-Update display content in `index.html` and approved submission dates in `conference.json`. Keep the program preliminary until approved. Registration is planned for January 8, 2027. The poster deadline is unset pending committee confirmation. Replace portrait templates with approved entries in display order, using the existing `.portrait-frame` markup and a lazy-loaded photo. Add a native disclosure for biographies only when approved text is available. Confirm faculty and sponsor names, affiliations, rooms, and attendee details with the committee before publishing.
+Most conference information can be updated directly in `index.html`. Registration and poster submission dates are managed in `conference.json`.
+
+Confirm changes to the schedule, speakers, sponsors, and submission deadlines with the organizing committee before publishing.
+
+Do not commit credentials, database files, or attendee submissions.
