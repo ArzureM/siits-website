@@ -8,8 +8,8 @@ function model(detail) {
   const outline = (width, height, depth, curve = .14, offset = 0) =>
     Array.from({ length: detail }, (_, i) => {
       const angle = i * TAU / detail;
-      const x = width * signedPower(Math.cos(angle), .43);
-      const y = height * signedPower(Math.sin(angle), .64);
+      const x = width * signedPower(Math.cos(angle), .80);
+      const y = height * signedPower(Math.sin(angle), .74);
       const nose = y > 0 ? offset * Math.exp(-((x / .39) ** 2)) : 0;
       return [x, y - nose, depth - curve * (x / width) ** 2];
     });
@@ -30,26 +30,23 @@ function model(detail) {
     }));
   }
 
-  // Curved visor and layered shell. Positive Z faces the viewer.
-  const visor = outline(1.49, .64, .88, .31, .08);
-  const glass = outline(1.40, .56, .925, .29, .08);
-  cap(glass, [0, -.01, 1.03], 0, .22);
-  loft([glass, visor, outline(1.58, .70, .70, .27, .09)], 0, .12, .82);
-  loft([outline(1.58, .70, .70, .27, .09), outline(1.57, .69, .32, .14, .13),
-    outline(1.38, .62, .03, .06, .24)], 1, .14);
-  loft([outline(1.38, .62, .03, .06, .24), outline(1.31, .60, -.18, -.15, .27),
-    outline(1.14, .48, -.25, -.13, .26)], 2, .13, .67);
+  // Bowed glass wraps into a thin alloy rim and a separate facial gasket.
+  const glass = outline(1.55, .51, .80, .48, .16);
+  const rim = outline(1.61, .55, .72, .46, .17);
+  loft([glass, rim, outline(1.58, .53, .54, .39, .18)], 0, .29, .88);
+  loft([outline(1.58, .53, .54, .39, .18), outline(1.47, .51, .28, .29, .23),
+    outline(1.34, .47, .14, .20, .27)], 1, .22, .40);
+  loft([outline(1.34, .47, .14, .20, .27), outline(1.30, .46, -.06, .12, .30),
+    outline(1.19, .40, -.10, .08, .27)], 2, .24, .56);
+  cap(glass, [0, -.035, .91], 1, .10);
 
-  // Recessed optical barrels inside the visor.
-  for (const side of [-1, 1]) {
-    const lens = (radius, z) => Array.from({ length: detail }, (_, i) => {
-      const angle = i * TAU / detail;
-      return [side * .59 + radius * Math.cos(angle), radius * .9 * Math.sin(angle), z];
-    });
-    loft([lens(.40, .05), lens(.36, .27), lens(.31, .34)], 2, .11, .62);
-    cap(lens(.31, .34), [side * .59, 0, .39], 1, .15);
-    lines.push({ points: [...lens(.23, .37), lens(.23, .37)[0]], color: 0, opacity: .26 });
-  }
+  // Narrow tracking windows follow the lower edge of the glass.
+  const sensors = [-1.08, -.70, .70, 1.08].map(x => {
+    const z = .81 - .48 * (x / 1.55) ** 2;
+    const y = .30 + .045 * Math.abs(x);
+    return [[x - .05, y, z], [x + .034, y, z], [x + .06, y + .024, z],
+      [x + .04, y + .049, z], [x - .05, y + .049, z], [x - .068, y + .026, z]];
+  });
 
   // The headband is a continuous swept ribbon with a rear adjustment pad.
   function ribbon(centers, width, thickness, color, opacity) {
@@ -69,21 +66,16 @@ function model(detail) {
   }
   const band = Array.from({ length: detail }, (_, i) => {
     const t = i / (detail - 1) * Math.PI;
-    return [1.48 * Math.cos(t), -.15 - .12 * Math.sin(t), .33 - 2.60 * Math.sin(t)];
+    return [1.46 * Math.cos(t), -.14 - .18 * Math.sin(t), .31 - 2.11 * Math.sin(t)];
   });
-  ribbon(band, .115, .046, 2, .15);
+  ribbon(band, .105, .053, 2, .29);
   ribbon(band.slice(Math.floor(detail * .36), Math.ceil(detail * .64)).map(([x,y,z]) => [x,y,z-.035]),
     .20, .08, 1, .22);
   for (const side of [-1, 1]) {
     ribbon([[side * 1.53, -.14, .57], [side * 1.64, -.15, .29],
       [side * 1.54, -.17, -.17], [side * 1.45, -.19, -.64]], .18, .073, 1, .20);
-    for (let i = 0; i < 4; i++) {
-      const x = side * (.88 + i * .09);
-      lines.push({ points: [[x, -.43, .88 - .14 * Math.abs(x)], [x + .045, -.43, .88 - .14 * Math.abs(x)]],
-        color: 0, opacity: .43 });
-    }
   }
-  return { faces, lines, visor: glass };
+  return { faces, lines, visor: glass, sensors };
 }
 
 function projector(width, height, yaw, pitch, drift = 0, offsetX = 0) {
@@ -99,7 +91,7 @@ function projector(width, height, yaw, pitch, drift = 0, offsetX = 0) {
   };
 }
 
-function paintHeadset(ctx, geometry, colors, project, age, lamp = null) {
+function paintHeadset(ctx, geometry, colors, project, age, lamp = null, front = 1) {
   const progress = clamp(age / 1.75, 0, 1);
   const surface = clamp((progress - .27) * 1.6, 0, 1);
   const outline = clamp((progress - .1) * 1.35, 0, 1);
@@ -127,6 +119,37 @@ function paintHeadset(ctx, geometry, colors, project, age, lamp = null) {
     ctx.fillStyle = colors[face.color];
     ctx.globalAlpha = face.opacity * surface * clamp(.77 + face.depth * .20 + illumination(face.points), .32, 1.2);
     ctx.fill();
+  }
+  if (front > 0) {
+    const glass = geometry.visor.map(vertex);
+    const top = Math.min(...glass.map(point => point[1]));
+    const bottom = Math.max(...glass.map(point => point[1]));
+    const sheen = ctx.createLinearGradient(0, top, 0, bottom || top + 1);
+    sheen.addColorStop(0, colors[1]);
+    sheen.addColorStop(.21, "#303455");
+    sheen.addColorStop(.56, "#0a162d");
+    sheen.addColorStop(.88, "#1c2649");
+    sheen.addColorStop(1, colors[2]);
+    path(glass);
+    ctx.closePath();
+    ctx.fillStyle = sheen;
+    ctx.globalAlpha = surface * front * .91;
+    ctx.fill();
+    ctx.strokeStyle = colors[0];
+    ctx.globalAlpha = outline * front * .78;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    for (const sensor of geometry.sensors) {
+      path(sensor.map(vertex));
+      ctx.closePath();
+      ctx.fillStyle = "#081426";
+      ctx.globalAlpha = surface * front;
+      ctx.fill();
+      ctx.strokeStyle = colors[1];
+      ctx.globalAlpha = surface * front * .66;
+      ctx.lineWidth = .85;
+      ctx.stroke();
+    }
   }
   for (const line of geometry.lines) {
     const points = line.points.map(vertex);
@@ -163,7 +186,12 @@ export function mount(canvas) {
   const visual = canvas.parentElement;
   const hero = visual.closest(".hero");
   const handle = visual.querySelector(".headset-drag");
-  const backdrop = hero.querySelector(".hero-atmosphere");
+  const scenes = hero.closest(".immersive-scenes");
+  const about = scenes.querySelector("#about");
+  const focus = scenes.querySelector("#research");
+  const navigation = document.querySelector(".site-header");
+  const movingText = [...scenes.querySelectorAll(".hero-kicker, .hero-copy h1, .hero-intro, .editorial > div, .choice-notes, .focus-header h2")];
+  const backdrop = scenes.querySelector(".hero-atmosphere");
   const ctx = canvas.getContext("2d");
   const ambient = backdrop.getContext("2d");
   if (!ctx || !ambient) throw new Error("Hero canvas 2D context is unavailable.");
@@ -172,17 +200,18 @@ export function mount(canvas) {
   const toggle = hero.querySelector(".motion-toggle");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const lowPower = (navigator.hardwareConcurrency || 4) <= 4;
-  const particles = Array.from({ length: 132 }, (_, i) => ({
-    u: ((i + 1) * .618034) % 1, v: ((i + 1) * .754878) % 1,
-    z: (i % 5 + 1) / 5, x: 0, y: 0, dx: 0, dy: 0
-  }));
-  const neighbors = new Int16Array(particles.length);
   const pointer = { x: 0, y: 0, goalX: 0, goalY: 0, strength: 0, inside: false };
-  const pulse = { x: 0, y: 0, time: -10 };
+  const pulse = { time: -10 };
   const lamp = { x: 0, y: 0, strength: 0, pulse: 0 };
   const drag = { id: null, x: 0, y: 0, yaw: 0, pitch: 0, vx: 0, vy: 0, time: 0, release: -10 };
   let width, height, fieldWidth, fieldHeight, frame, previous, geometry, rect, canvasRect;
-  let count, columns, rows, cells, cellSize, radius, small, scrollFade;
+  let small, scrollFrame, first = 0, second = 0;
+  let field, handoff = false;
+  const copyLayers = [
+    ["heading", .00, .44, .55],
+    ["description", .06, .49, .46],
+    ["support", .12, .53, .36]
+  ];
   let visible = false, age = 0, tiltX = 0, tiltY = 0;
 
   const playbackKey = "siits.hero.playback";
@@ -193,7 +222,7 @@ export function mount(canvas) {
   } catch {
     // The control still works for this page when storage is unavailable.
   }
-  const motionEnabled = () => playback === null ? !reduced.matches : playback === "play";
+  const motionEnabled = () => !reduced.matches && playback !== "pause";
   let failed = false;
 
   function reportFailure(error) {
@@ -203,134 +232,136 @@ export function mount(canvas) {
     visual.classList.remove("is-ready");
     canvas.style.removeProperty("opacity");
     backdrop.hidden = true;
+    scenes.removeAttribute("style");
+    scenes.classList.remove("is-transferring");
+    scenes.dispatchEvent(new Event("siits:handoff", { bubbles: true }));
+    movingText.forEach(layer => layer.style.removeProperty("--nav-cutoff"));
     handle.hidden = toggle.hidden = true;
     finishDrag();
     console.error("SIITS hero renderer failed:", error);
   }
 
-  function gridLine(x1, y1, x2, y2) {
-    const steps = Math.max(5, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 25));
-    ambient.beginPath();
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
-      const dx = x - pointer.x, dy = y - pointer.y;
-      const distance = Math.hypot(dx, dy);
-      const near = Math.max(0, 1 - distance / radius);
-      const bend = near * near * pointer.strength * Math.sin(distance * .032) * 17 / (distance || 1);
-      if (i) ambient.lineTo(x + dx * bend, y + dy * bend);
-      else ambient.moveTo(x + dx * bend, y + dy * bend);
+  function makeField() {
+    const surface = document.createElement("canvas");
+    surface.width = backdrop.width;
+    surface.height = backdrop.height;
+    const ground = surface.getContext("2d");
+    ground.scale(surface.width / fieldWidth, surface.height / fieldHeight);
+    const horizon = fieldHeight * .48;
+    const center = fieldWidth * .68;
+    ground.strokeStyle = colors[1];
+    ground.globalAlpha = .16;
+    ground.beginPath();
+    for (let i = -12; i <= 12; i++) {
+      ground.moveTo(center + i * 8, horizon);
+      ground.lineTo(center + i * fieldWidth * .13, fieldHeight);
     }
-    ambient.stroke();
+    for (let i = 1; i <= 11; i++) {
+      const y = horizon + (fieldHeight - horizon) * (i / 11) ** 2;
+      ground.moveTo(0, y);
+      ground.lineTo(fieldWidth, y);
+    }
+    ground.stroke();
+    for (let i = 1; i <= (small ? 62 : 145); i++) {
+      ground.fillStyle = colors[i % colors.length];
+      ground.globalAlpha = .18 + (i % 7) * .05;
+      ground.beginPath();
+      ground.arc(i * .618034 % 1 * fieldWidth, i * .754878 % 1 * fieldHeight, .6 + (i % 4) * .25, 0, TAU);
+      ground.fill();
+    }
+    return surface;
   }
 
-  function atmosphere(time, still, dt) {
+  const smoothstep = value => {
+    const t = clamp(value, 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  function stageProgress(section) {
+    const top = section.getBoundingClientRect().top;
+    const start = Math.min(fieldHeight * .94, top + scrollY);
+    return clamp((start - top) / (fieldHeight * .72), 0, 1);
+  }
+  function projectHeadset(yaw, pitch, float = 0, offset = 0) {
+    return projector(width, height, yaw, pitch, float - first * height * .11, offset - first * width * .13);
+  }
+  function paintStage() {
+    scrollFrame = undefined;
+    if (!field || failed) return;
+    try {
+      updateStage();
+    } catch (error) {
+      reportFailure(error);
+    }
+  }
+  // The same handoff progress drives the holograms and three layers of copy.
+  function foreground(prefix, enter, exit) {
+    const distance = fieldHeight * (small ? .79 : 1);
+    for (const [layer, delay, arrival, departure] of copyLayers) {
+      const incoming = (1 - clamp((enter - delay) / (1 - delay), 0, 1)) ** 1.5;
+      const outgoing = clamp((exit - delay) / (1 - delay), 0, 1) ** 1.75;
+      const offset = (incoming * arrival - outgoing * departure) * distance;
+      const key = "--" + prefix + "-" + layer;
+      scenes.style.setProperty(key + "-y", offset.toFixed(2) + "px");
+      scenes.style.setProperty(key + "-opacity", (1 - .08 * incoming - .12 * outgoing).toFixed(3));
+      scenes.style.setProperty(key + "-scale", (1 - .018 * incoming - .014 * outgoing).toFixed(4));
+    }
+  }
+
+  function updateStage() {
+    trackHero();
+    if (rect.top > fieldHeight || focus.getBoundingClientRect().bottom <= 0) return;
+    const enabled = motionEnabled();
+    const fromHero = enabled ? stageProgress(about) : 0;
+    const fromAbout = enabled ? stageProgress(focus) : 0;
+    first = smoothstep(fromHero);
+    second = smoothstep(fromAbout);
+    const transferring = (fromHero > 0 && fromHero < 1) || (fromAbout > 0 && fromAbout < 1);
+    if (transferring !== handoff) {
+      handoff = transferring;
+      scenes.classList.toggle("is-transferring", handoff);
+      scenes.dispatchEvent(new Event("siits:handoff", { bubbles: true }));
+    }
+    foreground("hero", 1, fromHero);
+    foreground("about", enabled ? fromHero : 1, fromAbout);
+    foreground("focus", enabled ? fromAbout : 1, 0);
+    updateDrag();
+    for (const [name, value] of Object.entries({
+      "headset-shift": Math.min(Math.max(0, -rect.top) * .62, fieldHeight * .27) * smoothstep(first * 7) + "px",
+      "network-shift": ((1 - first) * 25 - second * fieldHeight * (small ? .26 : .12)) * Number(enabled) + "px",
+      "figure-shift": (1 - second) * (small ? 13 : 28) * Number(enabled) + "px",
+      "orbit-alpha": 1 - Math.sin(first * Math.PI) * .34 - second * .62,
+      "focus-alpha": 1 - Math.sin(second * Math.PI) * .32
+    })) scenes.style.setProperty("--" + name, value);
+    // Keep moving copy out of the translucent sticky navigation during a handoff.
+    const navEdge = enabled ? navigation?.getBoundingClientRect().bottom || 0 : 0;
+    const cutoffs = movingText.map(layer => navEdge ? Math.max(0, navEdge - layer.getBoundingClientRect().top) : 0);
+    movingText.forEach((layer, i) => layer.style.setProperty("--nav-cutoff", cutoffs[i] ? cutoffs[i] + 2 + "px" : "0px"));
+    canvasRect = canvas.getBoundingClientRect();
     ambient.clearRect(0, 0, fieldWidth, fieldHeight);
-    const center = fieldWidth * (.64 + tiltX * .018);
-    const horizon = fieldHeight * (.52 + tiltY * .018) - (1 - scrollFade) * 18;
-    const light = ambient.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, radius * 1.7);
-    light.addColorStop(0, colors[0] + "42");
-    light.addColorStop(.43, colors[1] + "28");
-    light.addColorStop(1, "transparent");
-    if (pointer.strength > .005) {
-      ambient.fillStyle = light;
-      ambient.globalAlpha = pointer.strength * scrollFade;
-      ambient.fillRect(pointer.x - radius * 1.7, pointer.y - radius * 1.7, radius * 3.4, radius * 3.4);
-    }
-    ambient.strokeStyle = colors[1];
-    ambient.globalAlpha = .105 * scrollFade;
-    ambient.lineWidth = .8;
-    const grid = () => {
-      for (let i = -8; i <= 8; i++) gridLine(center + i * 13, horizon, center + i * fieldWidth * .14, fieldHeight);
-      for (let i = 1; i <= 8; i++) {
-        const y = horizon + (fieldHeight - horizon) * (i / 8) ** 2;
-        gridLine(0, y, fieldWidth, y);
-      }
-    };
-    grid();
-    if (pointer.strength > .02) {
-      ambient.strokeStyle = light;
-      ambient.globalAlpha = pointer.strength * scrollFade;
-      ambient.lineWidth = 1.6;
-      grid();
-    }
-
-    cells.fill(-1);
-    const follow = still ? 1 : 1 - Math.exp(-dt * 8);
-    const wave = time - pulse.time;
-    for (let i = 0; i < count; i++) {
-      const p = particles[i];
-      let x = (p.u + Math.sin(time * .23 + i) * .021) * fieldWidth + tiltX * 24 * p.z;
-      let y = (p.v + Math.cos(time * .18 + i) * .026) * fieldHeight + tiltY * 20 * p.z;
-      const dx = x - pointer.x, dy = y - pointer.y;
-      const distance = Math.hypot(dx, dy) || 1;
-      const force = Math.max(0, 1 - distance / radius) ** 1.3 * pointer.strength * (28 + 31 * p.z);
-      p.dx += (dx / distance * force - p.dx) * follow;
-      p.dy += (dy / distance * force - p.dy) * follow;
-      if (wave < .95) {
-        const rx = x - pulse.x, ry = y - pulse.y;
-        const d = Math.hypot(rx, ry) || 1;
-        const ring = Math.max(0, 1 - Math.abs(d - wave * 290) / 40) * (1 - wave / .95) * 21;
-        x += rx / d * ring;
-        y += ry / d * ring;
-      }
-      const assemble = !still && time < 1.75 && i >= 7 ? Math.sin(time / 1.75 * Math.PI) ** 2 * .70 : 0;
-      p.x = x + p.dx + (center - x) * assemble;
-      p.y = y + p.dy + (fieldHeight * .44 - y) * assemble;
-      const col = clamp(Math.floor(p.x / cellSize), 0, columns - 1);
-      const row = clamp(Math.floor(p.y / cellSize), 0, rows - 1);
-      p.col = col;
-      p.row = row;
-      const cell = row * columns + col;
-      neighbors[i] = cells[cell];
-      cells[cell] = i;
-    }
-    for (let i = 0; i < count; i++) {
-      const p = particles[i];
-      const near = Math.max(0, 1 - Math.hypot(p.x - pointer.x, p.y - pointer.y) / radius) * pointer.strength;
-      const quiet = p.x < fieldWidth * .52 && p.y < fieldHeight * .67 ? .61 : 1;
-      const alpha = scrollFade * quiet;
-      ambient.fillStyle = colors[i % 3];
-      ambient.globalAlpha = (.22 + p.z * .30 + near * .38) * alpha;
-      ambient.beginPath();
-      ambient.arc(p.x, p.y, .65 + p.z * 1.0 + near * .5, 0, TAU);
-      ambient.fill();
-      ambient.strokeStyle = colors[1];
-      ambient.lineWidth = .7;
-      for (let row = Math.max(0, p.row - 1); row <= Math.min(rows - 1, p.row + 1); row++) {
-        for (let col = Math.max(0, p.col - 1); col <= Math.min(columns - 1, p.col + 1); col++) {
-          for (let j = cells[row * columns + col]; j > i; j = neighbors[j]) {
-            const q = particles[j];
-            const distance = Math.hypot(q.x - p.x, q.y - p.y);
-            if (distance >= cellSize) continue;
-            ambient.globalAlpha = (1 - distance / cellSize) * (.23 + near * .31) * alpha;
-            ambient.beginPath();
-            ambient.moveTo(p.x, p.y);
-            ambient.lineTo(q.x, q.y);
-            ambient.stroke();
-          }
-        }
-      }
-    }
-    ambient.globalAlpha = 1;
+    ambient.drawImage(field, 0, 0, fieldWidth, fieldHeight);
+    draw();
+  }
+  function scheduleStage() {
+    if (!failed && scrollFrame === undefined) scrollFrame = requestAnimationFrame(paintStage);
   }
 
-  function draw(dt = 0) {
+  function draw() {
     if (!width || !height || !fieldWidth || !fieldHeight) return;
-    const still = !motionEnabled() && (age === 0 || playback === null);
-    const t = still ? 9 : age;
-    const yaw = .63 + (still ? 0 : Math.sin(t * .53) * .13 + tiltX * .52 + drag.yaw);
-    const pitch = -.25 + (still ? 0 : tiltY * .31 + drag.pitch + (1 - scrollFade) * .07);
+    const still = !motionEnabled();
+    const t = still || handoff ? 9 : age;
+    const interactive = !still && !handoff;
+    const yaw = .63 + first * 1.18 + (interactive ? Math.sin(t * .53) * .13 + tiltX * .52 + drag.yaw : 0);
+    const pitch = -.25 + first * .44 + (interactive ? tiltY * .31 + drag.pitch : 0);
     ctx.clearRect(0, 0, width, height);
-    canvas.style.opacity = String(.64 + scrollFade * .36);
-    const float = still ? 0 : Math.sin(t * 1.13) * 6 + tiltY * 13 - (1 - scrollFade) * 10;
+    canvas.style.opacity = String(1 - smoothstep(first * 1.17));
+    const float = !interactive ? 0 : Math.sin(t * 1.13) * 6 + tiltY * 13;
     lamp.x = pointer.x + rect.left - canvasRect.left;
     lamp.y = pointer.y + rect.top - canvasRect.top;
     lamp.strength = still ? 0 : pointer.strength * .43;
     lamp.pulse = still ? 0 : Math.max(0, 1 - (age - pulse.time) / .58) * .19;
-    paintHeadset(ctx, geometry, colors, projector(width, height, yaw, pitch, float, still ? 0 : tiltX * 19),
-      t, still ? null : lamp);
-    atmosphere(t, still, dt);
+    paintHeadset(ctx, geometry, colors, projectHeadset(yaw, pitch, float, interactive ? tiltX * 19 : 0),
+      t, interactive ? lamp : null, clamp(Math.cos(yaw) * 1.5, 0, 1));
+
   }
   function tick(now) {
     const dt = previous === undefined ? 0 : Math.min((now - previous) / 1000, .045);
@@ -355,7 +386,7 @@ export function mount(canvas) {
       }
     }
     try {
-      draw(dt);
+      if (!handoff && first < 1) draw();
       frame = requestAnimationFrame(tick);
     } catch (error) {
       reportFailure(error);
@@ -369,6 +400,11 @@ export function mount(canvas) {
     handle.classList.remove("is-dragging");
     if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
   }
+  function updateDrag() {
+    const available = motionEnabled() && first === 0;
+    if (!available) finishDrag();
+    handle.hidden = !available;
+  }
   function sync() {
     if (failed) return;
     const enabled = motionEnabled();
@@ -379,14 +415,13 @@ export function mount(canvas) {
       frame = previous = undefined;
     }
     if (moving && frame === undefined) frame = requestAnimationFrame(tick);
-    handle.hidden = !enabled;
-    toggle.hidden = false;
+    updateDrag();
+    toggle.hidden = reduced.matches;
     toggle.textContent = enabled ? "Pause animation" : "Play animation";
   }
   function trackHero() {
     rect = hero.getBoundingClientRect();
     canvasRect = canvas.getBoundingClientRect();
-    scrollFade = motionEnabled() ? clamp(rect.bottom / (rect.height * .84), 0, 1) : 1;
   }
   function resize() {
     trackHero();
@@ -395,13 +430,6 @@ export function mount(canvas) {
     fieldWidth = backdrop.clientWidth;
     fieldHeight = backdrop.clientHeight;
     small = fieldWidth <= 650;
-    const tablet = fieldWidth <= 1100;
-    count = small ? 42 : tablet ? 80 : lowPower ? 104 : 132;
-    radius = small ? 104 : tablet ? 136 : 164;
-    cellSize = small ? 69 : 111;
-    columns = Math.max(1, Math.ceil(fieldWidth / cellSize));
-    rows = Math.max(1, Math.ceil(fieldHeight / cellSize));
-    cells = new Int16Array(columns * rows);
     geometry = model(small || lowPower ? 24 : 40);
     const ratio = Math.min(devicePixelRatio, small ? 1.25 : lowPower ? 1.35 : 1.65);
     for (const [element, context, w, h] of [[canvas,ctx,width,height],[backdrop,ambient,fieldWidth,fieldHeight]]) {
@@ -409,17 +437,20 @@ export function mount(canvas) {
       element.height = Math.round(h * ratio);
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
-    draw();
+    if (fieldWidth && fieldHeight) field = makeField();
+    paintStage();
     if (width && height) visual.classList.add("is-ready");
   }
-  new ResizeObserver(() => {
+  const sizeObserver = new ResizeObserver(() => {
     if (failed) return;
     try {
       resize();
     } catch (error) {
       reportFailure(error);
     }
-  }).observe(hero);
+  });
+  sizeObserver.observe(visual);
+  sizeObserver.observe(backdrop);
   new IntersectionObserver(entries => {
     visible = entries[0].isIntersecting;
     sync();
@@ -447,8 +478,6 @@ export function mount(canvas) {
     drag.time = event.timeStamp;
     drag.vx = drag.vy = 0;
     updatePointer(event);
-    pulse.x = pointer.goalX;
-    pulse.y = pointer.goalY;
     pulse.time = age;
   });
   handle.addEventListener("pointermove", event => {
@@ -472,7 +501,7 @@ export function mount(canvas) {
       finishDrag();
     });
   }
-  window.addEventListener("scroll", trackHero, { passive: true });
+  window.addEventListener("scroll", scheduleStage, { passive: true });
   toggle.addEventListener("click", () => {
     playback = motionEnabled() ? "pause" : "play";
     try {
@@ -481,17 +510,16 @@ export function mount(canvas) {
       // Keep the explicit choice in memory for this page.
     }
     document.dispatchEvent(new CustomEvent("siits:playback", { detail: playback }));
-    trackHero();
+    scheduleStage();
     sync();
   });
   reduced.addEventListener("change", () => {
-    if (failed || playback !== null) return;
+    if (failed) return;
     pointer.inside = false;
     pointer.strength = 0;
     tiltX = tiltY = 0;
-    trackHero();
+    scheduleStage();
     try {
-      draw();
       sync();
     } catch (error) {
       reportFailure(error);

@@ -308,6 +308,7 @@ function submitPoster(data) {
 }
 
 const header = document.querySelector(".site-header");
+const immersiveScenes = document.querySelector(".immersive-scenes");
 const menu = document.querySelector(".menu-toggle");
 const navigation = header.querySelector("nav");
 navigation.id = "main-navigation";
@@ -350,7 +351,9 @@ if ("IntersectionObserver" in window) {
   navSections.forEach(section => sections.observe(section));
 }
 function updateHeader() {
-  header.classList.toggle("scrolled", window.scrollY > 25);
+  const immersiveEnd = immersiveScenes.getBoundingClientRect().bottom;
+  const headerBottom = header.getBoundingClientRect().bottom;
+  header.classList.toggle("scrolled", immersiveEnd <= headerBottom);
   const distance = document.documentElement.scrollHeight - window.innerHeight;
   header.style.setProperty("--reading", String(distance > 0 ? Math.min(1, scrollY / distance) : 0));
   if (!("IntersectionObserver" in window)) updateActiveSection();
@@ -361,6 +364,11 @@ window.addEventListener("scroll", () => {
   headerFrame = requestAnimationFrame(() => { headerFrame = undefined; updateHeader(); });
 }, { passive: true });
 window.addEventListener("resize", updateHeader);
+if ("ResizeObserver" in window) {
+  const headerLayout = new ResizeObserver(updateHeader);
+  headerLayout.observe(immersiveScenes);
+  headerLayout.observe(header);
+}
 updateHeader();
 updateActiveSection();
 for (const link of document.querySelectorAll('a[href^="#"]')) {
@@ -399,7 +407,7 @@ if (!document.body.hasAttribute("data-static-preview")) {
 }
 
 const mesh = document.getElementById("hero-mesh");
-if ("IntersectionObserver" in window) {
+if (mesh && "IntersectionObserver" in window && "ResizeObserver" in window) {
   const observer = new IntersectionObserver(entries => {
     if (!entries[0].isIntersecting) return;
     observer.disconnect();
@@ -407,7 +415,7 @@ if ("IntersectionObserver" in window) {
       .then(module => module.mount(mesh))
       .catch(error => console.error("Could not initialize the SIITS hero animation:", error));
   });
-  observer.observe(mesh);
+  observer.observe(mesh.closest(".immersive-scenes"));
 }
 
 for (const panel of document.querySelectorAll("[data-choices]")) {
@@ -420,6 +428,10 @@ for (const panel of document.querySelectorAll("[data-choices]")) {
   const buttons = panel.querySelectorAll("[data-focus-step]");
   const media = network || figure;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const notes = panel.querySelector(".choice-notes");
+  const cycleDuration = 5000;
+  let cycleTimer, cycleDeadline, remaining = cycleDuration;
+  let pointerOver = false;
   let activeIndex = 0;
   let hovered = null;
   let visible = false;
@@ -430,14 +442,16 @@ for (const panel of document.querySelectorAll("[data-choices]")) {
     orbits.forEach(path => path.classList.toggle("is-active",
       path.dataset.orbit === (hovered || options[activeIndex].dataset.choice)));
   }
-  function select(index) {
+  function select(index, automatic = false) {
+    if (network) notes.setAttribute("aria-live", automatic ? "off" : "polite");
     activeIndex = Math.min(options.length - 1, Math.max(0, index));
     const id = options[activeIndex].dataset.choice;
     for (const option of options) {
       const active = option.dataset.choice === id;
       const note = document.getElementById(option.dataset.choice);
       option.setAttribute("aria-pressed", String(active));
-      note.hidden = !active;
+      if (network) note.setAttribute("aria-hidden", String(!active));
+      else note.hidden = !active;
       note.classList.toggle("is-current", active);
     }
     figures.forEach(shape => {
@@ -452,6 +466,12 @@ for (const panel of document.querySelectorAll("[data-choices]")) {
       buttons[1].disabled = activeIndex === options.length - 1;
     }
     highlightOrbit();
+    if (network) {
+      clearTimeout(cycleTimer);
+      cycleTimer = undefined;
+      remaining = cycleDuration;
+      syncCycle();
+    }
   }
   options.forEach((option, index) => {
     option.setAttribute("aria-controls", option.dataset.choice);
@@ -491,29 +511,76 @@ for (const panel of document.querySelectorAll("[data-choices]")) {
     controls.hidden = false;
   }
   const svg = network?.querySelector("svg");
+  if (svg) {
+    const ring = svg.querySelector("#orbit-ring");
+    const x = ring.cx.baseVal.value, y = ring.cy.baseVal.value, radius = ring.r.baseVal.value;
+    for (const path of orbits) {
+      const [, , bendX, bendY, nodeX, nodeY] = path.getAttribute("d").match(/-?\d+(?:\.\d+)?/g).map(Number);
+      const dx = bendX - x, dy = bendY - y;
+      const scale = radius / Math.hypot(dx, dy);
+      path.setAttribute("d", `M${x + dx * scale} ${y + dy * scale} Q${bendX} ${bendY} ${nodeX} ${nodeY}`);
+    }
+  }
+  const scene = panel.closest(".immersive-scenes");
+  const transferring = () => scene?.classList.contains("is-transferring");
   function clearParallax() {
     media.style.removeProperty("--media-x");
     media.style.removeProperty("--media-y");
   }
+  function syncCycle() {
+    if (!network) return;
+    const canCycle = visible && !document.hidden && !motion.matches && !paused
+      && !pointerOver && !panel.querySelector(":focus-visible");
+    if (canCycle && cycleTimer === undefined) {
+      cycleDeadline = performance.now() + remaining;
+      cycleTimer = setTimeout(() => {
+        cycleTimer = undefined;
+        select((activeIndex + 1) % options.length, true);
+      }, remaining);
+    } else if (!canCycle && cycleTimer !== undefined) {
+      clearTimeout(cycleTimer);
+      cycleTimer = undefined;
+      remaining = Math.max(0, cycleDeadline - performance.now());
+    }
+  }
   function syncMotion() {
     const active = visible && !document.hidden && !motion.matches && !paused;
-    if (active) svg?.unpauseAnimations?.();
+    if (active && !transferring()) svg?.unpauseAnimations?.();
     else { svg?.pauseAnimations?.(); clearParallax(); }
     panel.classList.toggle("choice-motion-paused", !active);
   }
+  function syncVisibilityAndPlayback() {
+    syncMotion();
+    syncCycle();
+  }
   if ("IntersectionObserver" in window) {
-    new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; syncMotion(); }).observe(media);
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting && entry.intersectionRatio > 0;
+      syncVisibilityAndPlayback();
+    }, { threshold: Number.EPSILON }).observe(media);
   }
   media.addEventListener("pointermove", event => {
-    if (!visible || motion.matches || paused || event.pointerType !== "mouse") return;
+    if (!visible || motion.matches || paused || transferring() || event.pointerType !== "mouse") return;
     const box = media.getBoundingClientRect();
     media.style.setProperty("--media-x", ((event.clientX - box.left) / box.width - .5) * 13 + "px");
     media.style.setProperty("--media-y", ((event.clientY - box.top) / box.height - .5) * 11 + "px");
   }, {passive:true});
   media.addEventListener("pointerleave", clearParallax);
-  motion.addEventListener("change", syncMotion);
-  document.addEventListener("visibilitychange", syncMotion);
-  document.addEventListener("siits:playback", event => { paused = event.detail === "pause"; syncMotion(); });
+  if (network) {
+    panel.addEventListener("pointerenter", event => {
+      if (event.pointerType === "touch") return;
+      pointerOver = true;
+      syncCycle();
+    });
+    panel.addEventListener("pointerleave", () => { pointerOver = false; syncCycle(); });
+    panel.addEventListener("focusin", syncCycle);
+    panel.addEventListener("focusout", () => queueMicrotask(syncCycle));
+    panel.addEventListener("keydown", syncCycle);
+  }
+  scene?.addEventListener("siits:handoff", syncMotion);
+  motion.addEventListener("change", syncVisibilityAndPlayback);
+  document.addEventListener("visibilitychange", syncVisibilityAndPlayback);
+  document.addEventListener("siits:playback", event => { paused = event.detail === "pause"; syncVisibilityAndPlayback(); });
   select(0);
   panel.classList.add("choices-ready");
   syncMotion();

@@ -31,8 +31,9 @@
  </div>
 </header>
 <main id="main" tabindex="-1">
+ <div class="immersive-scenes">
+  <div class="immersive-stage" aria-hidden="true"><canvas class="hero-atmosphere"></canvas></div>
  <section class="hero dark" id="home">
-  <canvas class="hero-atmosphere" aria-hidden="true"></canvas>
   <div class="wrap hero-grid">
    <div class="hero-copy">
     <p class="eyebrow hero-kicker"><span>SIITS 2027</span><span>March 27 · Clemson University</span></p>
@@ -59,23 +60,29 @@
    <div class="network-map" role="group" aria-label="Explore the SIITS network">
     <svg viewBox="0 0 600 360" preserveAspectRatio="none" aria-hidden="true">
      <defs>
+      <circle id="orbit-ring" cx="300" cy="180" r="58"/>
+      <mask id="orbit-clear-center" maskUnits="userSpaceOnUse" x="0" y="0" width="600" height="360">
+       <rect width="600" height="360" fill="white"/><use href="#orbit-ring" fill="black"/>
+      </mask>
       <radialGradient id="orbit-core"><stop stop-color="#7eddff" stop-opacity=".32"/><stop offset="1" stop-color="#7eddff" stop-opacity="0"/></radialGradient>
       <pattern id="orbit-points" width="23" height="23" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#7eb4ef" opacity=".24"/></pattern>
      </defs>
-     <rect width="600" height="360" fill="url(#orbit-points)"/>
+     <g mask="url(#orbit-clear-center)">
      <g class="orbital-depth">
       <circle cx="300" cy="180" r="134" fill="url(#orbit-core)"/>
       <g fill="none" stroke="#7eb4ef" stroke-opacity=".38">
        <ellipse cx="300" cy="180" rx="239" ry="82" transform="rotate(-14 300 180)"/>
        <ellipse cx="300" cy="180" rx="217" ry="66" transform="rotate(18 300 180)"/>
        <ellipse cx="300" cy="180" rx="159" ry="122" stroke-dasharray="2 7"/>
-       <circle cx="300" cy="180" r="49"/><circle cx="300" cy="180" r="57" stroke-dasharray="2 5"/>
+       <circle cx="300" cy="180" r="66" stroke-dasharray="2 5"/>
       </g>
      </g>
      <path id="orbit-0" data-orbit="research-note" d="M300 180 Q166 207 138 95"/><circle class="orbital-packet" r="3"><animateMotion dur="5s" repeatCount="indefinite"><mpath href="#orbit-0"/></animateMotion></circle>
      <path id="orbit-1" data-orbit="education-note" d="M300 180 Q412 196 462 95"/><circle class="orbital-packet" r="3"><animateMotion dur="6s" repeatCount="indefinite"><mpath href="#orbit-1"/></animateMotion></circle>
      <path id="orbit-2" data-orbit="industry-note" d="M300 180 Q202 123 138 265"/><circle class="orbital-packet" r="3"><animateMotion dur="7s" repeatCount="indefinite"><mpath href="#orbit-2"/></animateMotion></circle>
      <path id="orbit-3" data-orbit="innovation-note" d="M300 180 Q405 142 462 265"/><circle class="orbital-packet" r="3"><animateMotion dur="8s" repeatCount="indefinite"><mpath href="#orbit-3"/></animateMotion></circle>
+     </g>
+     <use href="#orbit-ring" fill="none" stroke="#7eb4ef" stroke-opacity=".38"/>
     </svg>
     <span>SIITS</span>
     <button type="button" data-choice="research-note">Research</button>
@@ -100,11 +107,8 @@
     <figure class="focus-figure" hidden aria-hidden="true">
      <svg viewBox="0 0 740 390" preserveAspectRatio="xMidYMid slice">
       <defs>
-       <radialGradient id="focus-light" cx=".68" cy=".36" r=".68"><stop stop-color="#493362"/><stop offset=".54" stop-color="#10284a"/><stop offset="1" stop-color="#071b31"/></radialGradient>
        <linearGradient id="focus-layer" x2="1" y2="1"><stop stop-color="#7eddff" stop-opacity=".24"/><stop offset="1" stop-color="#b192eb" stop-opacity=".04"/></linearGradient>
-       <pattern id="focus-points" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="#7eb4ef" opacity=".28"/></pattern>
       </defs>
-      <rect width="740" height="390" fill="url(#focus-light)"/><rect width="740" height="390" fill="url(#focus-points)"/>
       <g data-figure="focus-xr">
        <g fill="none" stroke="#7eb4ef" opacity=".23"><path d="M10 370L310 160 M0 171.0H740"/><path d="M65 370L323 160 M0 172.2H740"/><path d="M120 370L336 160 M0 175.7H740"/><path d="M175 370L349 160 M0 181.6H740"/><path d="M230 370L362 160 M0 189.9H740"/><path d="M285 370L375 160 M0 200.5H740"/><path d="M340 370L388 160 M0 213.5H740"/><path d="M395 370L401 160 M0 228.8H740"/><path d="M450 370L414 160 M0 246.5H740"/><path d="M505 370L427 160 M0 266.6H740"/><path d="M560 370L440 160 M0 289.0H740"/><path d="M615 370L453 160 M0 313.8H740"/><path d="M670 370L466 160 M0 340.9H740"/><path d="M725 370L479 160 M0 370.4H740"/></g>
        <g fill="url(#focus-layer)" stroke="#7eddff" stroke-opacity=".66"><path d="M155 202l206 -76 224 70 -206 84z"/><path d="M155 192l206 -76 224 70 -206 84z"/><path d="M155 182l206 -76 224 70 -206 84z"/><path d="M155 172l206 -76 224 70 -206 84z"/><path d="M155 162l206 -76 224 70 -206 84z"/><path d="M155 152l206 -76 224 70 -206 84z"/><path d="M155 142l206 -76 224 70 -206 84z"/></g>
@@ -202,6 +206,7 @@
    </div>
   </div>
  </section>
+ </div>
  <section class="section" id="speakers" aria-labelledby="speakers-title">
   <div class="wrap portrait-gallery portrait-gallery--speakers" data-portrait-gallery>
    <div class="portrait-header">
