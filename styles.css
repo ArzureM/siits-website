@@ -239,7 +239,7 @@ h2 + .lead, .lead + p { margin-top: 20px; }
   }
 }
 .faq-row p { padding: 0 0 16px; }
-.faq-row[id] { scroll-margin-top: 90px; }
+#schedule, .faq-row[id] { scroll-margin-top: max(90px, var(--footer-anchor-offset, 0px)); }
 .dark .faq-row { border-color: var(--dark-divider); margin-top: 10px; }
 .poster-intro #poster-submit { margin-block-start: 22px; }
 #poster-submit:disabled { opacity: 1; cursor: default; background: var(--surface); color: var(--hero-navy); }

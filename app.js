@@ -127,18 +127,89 @@ window.addEventListener("scroll", () => {
   if (headerFrame !== undefined) return;
   headerFrame = requestAnimationFrame(() => { headerFrame = undefined; updateHeader(); });
 }, { passive: true });
-window.addEventListener("resize", updateHeader);
+function updateHeaderLayout() {
+  document.documentElement.style.setProperty("--footer-anchor-offset", header.offsetHeight + 16 + "px");
+  updateHeader();
+}
+window.addEventListener("resize", updateHeaderLayout);
 if ("ResizeObserver" in window) {
-  const headerLayout = new ResizeObserver(updateHeader);
+  const headerLayout = new ResizeObserver(updateHeaderLayout);
   headerLayout.observe(immersiveScenes);
   headerLayout.observe(header);
 }
-updateHeader();
+updateHeaderLayout();
 updateActiveSection();
+function openLinkedDetails(hash) {
+  const target = document.getElementById(hash.slice(1));
+  if (target instanceof HTMLDetailsElement) target.open = true;
+  return target;
+}
+let footerScrollFrame;
+function cancelFooterScroll() {
+  cancelAnimationFrame(footerScrollFrame);
+  footerScrollFrame = undefined;
+}
+
+function followFooterLink(link, target) {
+  cancelFooterScroll();
+  const answer = target instanceof HTMLDetailsElement;
+  const focusTarget = answer ? target.querySelector("summary") : target;
+  const finish = () => {
+    if (answer) target.open = true;
+    if (location.hash !== link.hash) history.pushState(null, "", link.hash);
+    target.scrollIntoView({ block: "start", behavior: "instant" });
+    focusTarget?.focus({ preventScroll: true });
+    footerScrollFrame = undefined;
+  };
+  const start = scrollY;
+  const margin = parseFloat(getComputedStyle(target).scrollMarginTop);
+  const end = Math.max(0, Math.min(start + target.getBoundingClientRect().top - margin,
+    document.documentElement.scrollHeight - innerHeight));
+  const distance = end - start;
+  if (reducedMotion.matches || Math.abs(distance) < 2) {
+    finish();
+    return;
+  }
+  const duration = Math.min(740, 260 + 6 * Math.sqrt(Math.abs(distance)));
+  let started;
+  function move(now) {
+    started ??= now;
+    const progress = Math.min(1, (now - started) / duration);
+    if (progress === 1 || reducedMotion.matches) {
+      finish();
+      return;
+    }
+    if (answer && progress >= .7) target.open = true;
+    const eased = progress * progress * (3 - 2 * progress);
+    window.scrollTo({ top: start + distance * eased, behavior: "instant" });
+    footerScrollFrame = requestAnimationFrame(move);
+  }
+  footerScrollFrame = requestAnimationFrame(move);
+}
+
+for (const event of ["wheel", "touchstart", "pointerdown", "resize"]) {
+  window.addEventListener(event, cancelFooterScroll, { passive: true });
+}
+window.addEventListener("keydown", event => {
+  if (["Tab", "Escape", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
+    cancelFooterScroll();
+  }
+});
+window.addEventListener("hashchange", () => {
+  cancelFooterScroll();
+  openLinkedDetails(location.hash);
+});
+openLinkedDetails(location.hash);
 for (const link of document.querySelectorAll('a[href^="#"]')) {
-  link.addEventListener("click", () => {
-    const section = document.querySelector(link.hash);
-    if (section instanceof HTMLDetailsElement) section.open = true;
+  link.addEventListener("click", event => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = document.getElementById(link.hash.slice(1));
+    if (target && link.closest(".site-footer nav")) {
+      event.preventDefault();
+      followFooterLink(link, target);
+    } else {
+      openLinkedDetails(link.hash);
+    }
   });
 }
 
