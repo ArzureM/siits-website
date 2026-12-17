@@ -1,4 +1,5 @@
 from contextlib import closing
+from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
@@ -57,6 +58,32 @@ class ProductionTest(unittest.TestCase):
         with patch.object(server, 'DB', self.folder / 'missing'):
             self.assertEqual(self.call('/healthz')[0], 503)
             self.assertFalse(server.DB.exists())
+
+    def test_poster_form_destination_requires_an_open_window(self):
+        now = datetime(2027, 1, 10, tzinfo=timezone.utc)
+        url = 'https://forms.office.com/r/example'
+        plan = dict(registrationOpen='2027-01-08T00:00:00-05:00',
+                    posterOpen='2027-01-08T00:00:00-05:00',
+                    posterDeadline='2027-01-16T00:00:00-05:00',
+                    posterNotification='2027-02-05', posterFormUrl=url)
+        with patch.object(server, 'ROOT', self.folder):
+            config = self.folder / 'conference.json'
+            for flag, date, destination, expected in (
+                ('0', now, url, None),
+                ('1', datetime(2027, 1, 1, tzinfo=timezone.utc), url, None),
+                ('1', datetime(2027, 2, 1, tzinfo=timezone.utc), url, None),
+                ('1', now, None, None),
+                ('1', now, 'https://forms.office.com@unapproved.example/r/example', None),
+                ('1', now, url, url),
+            ):
+                with self.subTest(flag=flag, date=date, destination=destination):
+                    config.write_text(json.dumps(dict(plan, posterFormUrl=destination)), encoding='utf-8')
+                    with patch.dict(server.os.environ, {'SIITS_POSTERS_ENABLED': flag}), \
+                            patch.object(server, 'datetime', wraps=datetime) as clock:
+                        clock.now.return_value = date
+                        status, _, response = self.call('/api/availability')
+                    self.assertEqual(status, 200)
+                    self.assertEqual(response['posterFormUrl'], expected)
 
     def test_origin_and_saved_response_despite_notification_failure(self):
         form = dict(name='Test Attendee', email='test@example.invalid', organization='Example',

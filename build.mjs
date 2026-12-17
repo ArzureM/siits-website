@@ -16,7 +16,7 @@ if (process.env.CONTEXT === "production" && (!api || !site)) {
   throw new Error("Production Netlify builds require SIITS_API_ORIGIN and SIITS_SITE_ORIGIN");
 }
 const output = new URL("./dist/", import.meta.url);
-const assets = ["styles.css", "app.js", "hero-mesh.mjs", "hero-headset.svg", "focus-visuals.svg", "logo.webp", "logo-light.png", "share.jpg"];
+const assets = ["styles.css", "app.js", "hero-mesh.mjs", "scene-models.mjs", "hero-headset.svg", "focus-visuals.svg", "logo.webp", "logo-light.png", "share.jpg"];
 const publicFiles = new Set([...assets, "index.html", "robots.txt", "sitemap.xml", "_redirects"]);
 await mkdir(output, { recursive: true });
 if ((await lstat(new URL("./dist", import.meta.url))).isSymbolicLink()) {

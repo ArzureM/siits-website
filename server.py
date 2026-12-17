@@ -23,6 +23,7 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent
@@ -48,10 +49,23 @@ def availability(now=None):
     poster_open = datetime.fromisoformat(plan['posterOpen'])
     deadline = plan['posterDeadline']
     poster_close = datetime.fromisoformat(deadline) if deadline else None
+    posters_open = (os.getenv('SIITS_POSTERS_ENABLED') == '1' and poster_close is not None
+                    and poster_open <= now < poster_close)
+    form_url = None
+    configured_url = plan.get('posterFormUrl')
+    if posters_open and isinstance(configured_url, str):
+        try:
+            url = urlsplit(configured_url)
+            if url.scheme == 'https' and url.netloc.lower() in {
+                'forms.office.com', 'forms.microsoft.com', 'forms.cloud.microsoft'
+            }:
+                form_url = configured_url
+        except ValueError:
+            pass
     return {
         'registration': os.getenv('SIITS_REGISTRATION_ENABLED') == '1' and now >= registration_open,
-        'posters': (os.getenv('SIITS_POSTERS_ENABLED') == '1' and poster_close is not None
-                    and poster_open <= now < poster_close),
+        'posters': posters_open,
+        'posterFormUrl': form_url,
         'registrationOpen': plan['registrationOpen'][:10],
         'posterOpen': plan['posterOpen'][:10],
         'posterDeadline': deadline[:10] if deadline else None,
@@ -279,6 +293,7 @@ class Routes:
             '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
             '/hero-headset.svg': ('hero-headset.svg', 'image/svg+xml'),
             '/focus-visuals.svg': ('focus-visuals.svg', 'image/svg+xml'),
+            '/scene-models.mjs': ('scene-models.mjs', 'text/javascript; charset=utf-8'),
             '/hero-mesh.mjs': ('hero-mesh.mjs', 'text/javascript; charset=utf-8'),
             '/styles.css': ('styles.css', 'text/css; charset=utf-8'),
             '/robots.txt': ('robots.txt', 'text/plain; charset=utf-8'),

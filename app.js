@@ -1,13 +1,12 @@
 "use strict";
-const proposalDialog = document.getElementById("proposal-dialog");
 function setMessage(form, message, error = false) {
   const output = form.querySelector(".form-message");
   output.classList.toggle("error", error);
   output.textContent = message;
   output.setAttribute("tabindex", "-1");
 }
-function connectForm(id, collection) {
-  const form = document.getElementById(id);
+function connectRegistration() {
+  const form = document.getElementById("registration-form");
   form.addEventListener("input", event => {
     event.target.setCustomValidity?.("");
     setMessage(form, "");
@@ -30,18 +29,17 @@ function connectForm(id, collection) {
         throw new Error("Open http://localhost:8000 to submit. Start the site with Start Conference.cmd. Your entries are still here.");
       }
       const data = new FormData(form);
-      const pdf = data.get("pdf");
-      if (pdf && pdf.size > 10 * 1024 * 1024) throw new Error("Choose a PDF of 10 MB or smaller.");
-      const isPoster = collection === "proposals";
-      const response = isPoster
-        ? await submitPoster(data)
-        : await fetch("/api/rsvps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.fromEntries(data)) });
+      const response = await fetch("/api/rsvps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(data))
+      });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.saved || !result.reference) {
         throw new Error(result.error || "The server could not confirm your submission. Your entries are still here.");
       }
       form.reset();
-      setMessage(form, `${isPoster ? "Poster submission" : "RSVP"} received. Your reference number is ${result.reference}.`);
+      setMessage(form, `RSVP received. Your reference number is ${result.reference}.`);
       form.querySelector(".form-message").focus();
     } catch (error) {
       setMessage(form, error instanceof TypeError
@@ -54,24 +52,7 @@ function connectForm(id, collection) {
     }
   });
 }
-document.querySelector('[data-dialog="proposal"]').addEventListener("click", () => proposalDialog.showModal());
-proposalDialog.querySelectorAll(".close-button").forEach(button =>
-  button.addEventListener("click", () => proposalDialog.close()));
-proposalDialog.addEventListener("close", () => { document.body.style.overflow = ""; });
-proposalDialog.addEventListener("toggle", () => { document.body.style.overflow = proposalDialog.open ? "hidden" : ""; });
-
-connectForm("registration-form", "rsvps");
-connectForm("proposal-form", "proposals");
-
-const proposalForm = document.getElementById("proposal-form");
-function updateProposalProgress() {
-  const fields = [...proposalForm.querySelectorAll("[required]")];
-  const completed = fields.filter(field => field.value.trim() && field.checkValidity()).length;
-  document.getElementById("proposal-progress").value = completed;
-  document.getElementById("proposal-progress-label").textContent = `${completed} of ${fields.length}`;
-}
-proposalForm.addEventListener("input", updateProposalProgress);
-proposalForm.addEventListener("reset", () => setTimeout(updateProposalProgress, 0));
+connectRegistration();
 
 const mapLocations = {
   venue: {query:"Watt Family Innovation Center, 405 South Palmetto Boulevard, Clemson, SC 29631", label:"Venue Location", title:"Map of Watt Family Innovation Center at Clemson University"},
@@ -87,27 +68,6 @@ document.querySelectorAll("[data-map-location]").forEach(button => {
     document.querySelectorAll("[data-map-location]").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
   });
 });
-
-
-
-function submitPoster(data) {
-  const progress = document.getElementById("poster-upload");
-  progress.hidden = false;
-  progress.removeAttribute("value");
-  const request = new XMLHttpRequest();
-  return new Promise((resolve, reject) => {
-    request.open("POST", "/api/proposals");
-    request.timeout = 60000;
-    request.upload.onprogress = event => {
-      if (!event.lengthComputable) return;
-      progress.max = event.total;
-      progress.value = event.loaded;
-    };
-    request.onload = () => resolve(new Response(request.responseText, { status: request.status }));
-    request.onerror = request.ontimeout = () => reject(new TypeError("Upload unavailable"));
-    request.send(data);
-  }).finally(() => { progress.hidden = true; });
-}
 
 const header = document.querySelector(".site-header");
 const immersiveScenes = document.querySelector(".immersive-scenes");
@@ -182,6 +142,12 @@ for (const link of document.querySelectorAll('a[href^="#"]')) {
   });
 }
 
+const posterButton = document.getElementById("poster-submit");
+let posterDestination;
+posterButton.addEventListener("click", () => {
+  if (posterDestination) window.location.assign(posterDestination);
+});
+
 async function refreshAvailability() {
   const response = await fetch("/api/availability", { cache: "no-store" });
   if (!response.ok) return;
@@ -199,226 +165,288 @@ async function refreshAvailability() {
     document.querySelector("[data-deadline]").textContent = format(availability.posterDeadline);
   }
   document.getElementById("registration-form").hidden = !availability.registration;
-  document.querySelector('[data-dialog="proposal"]').hidden = !availability.posters;
+  posterDestination = undefined;
+  if (availability.posters === true && availability.posterFormUrl) {
+    try {
+      const url = new URL(availability.posterFormUrl);
+      if (url.protocol === "https:" && !url.username && !url.password && !url.port &&
+          ["forms.office.com", "forms.microsoft.com", "forms.cloud.microsoft"].includes(url.hostname)) {
+        posterDestination = url.href;
+      }
+    } catch { /* Keep submissions closed when the destination is invalid. */ }
+  }
+  posterButton.disabled = !posterDestination;
   document.getElementById("registration-availability").textContent = availability.registration
     ? "Complete the form to send your RSVP to the organizing team."
     : "Registration is closed. The planned opening date is " + format(availability.registrationOpen) + ".";
-  document.getElementById("poster-availability").textContent = availability.posters
+  document.getElementById("poster-availability").textContent = posterDestination
     ? "Poster submissions are open." : "Poster submissions are closed.";
 }
 if (!document.body.hasAttribute("data-static-preview") && new URL("./", document.baseURI).pathname === "/") {
   refreshAvailability().catch(() => {});
 }
 
+const playbackKey = "siits.hero.playback";
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let playbackChoice;
+try {
+  playbackChoice = localStorage.getItem(playbackKey);
+} catch {
+  // The control still works for this page when storage is unavailable.
+}
+const motionEnabled = () => playbackChoice === "play" || (playbackChoice !== "pause" && !reducedMotion.matches);
+const motionToggle = document.querySelector(".motion-toggle");
+function updatePlayback() {
+  motionToggle.textContent = motionEnabled() ? "Pause Animation" : "Play Animation";
+  document.dispatchEvent(new Event("siits:playback"));
+}
+motionToggle.addEventListener("click", () => {
+  playbackChoice = motionEnabled() ? "pause" : "play";
+  try {
+    localStorage.setItem(playbackKey, playbackChoice);
+  } catch {
+    // The in-memory choice still applies to all sections.
+  }
+  updatePlayback();
+});
+reducedMotion.addEventListener("change", updatePlayback);
+window.addEventListener("storage", event => {
+  if (event.key !== playbackKey && event.key !== null) return;
+  if (event.storageArea !== localStorage) return;
+  playbackChoice = event.newValue;
+  updatePlayback();
+});
+
 const mesh = document.getElementById("hero-mesh");
 if (mesh && "IntersectionObserver" in window && "ResizeObserver" in window) {
-  const observer = new IntersectionObserver(entries => {
-    if (!entries[0].isIntersecting) return;
-    observer.disconnect();
-    import("./hero-mesh.mjs")
-      .then(module => module.mount(mesh))
-      .catch(error => console.error("Could not initialize the SIITS hero animation:", error));
-  });
-  observer.observe(mesh.closest(".immersive-scenes"));
+  motionToggle.hidden = false;
+  updatePlayback();
+  import("./hero-mesh.mjs")
+    .then(module => module.mount(mesh, motionEnabled))
+    .catch(error => console.error("Could not initialize the SIITS hero animation:", error));
 }
 
-for (const panel of document.querySelectorAll("[data-choices]")) {
-  const options = [...panel.querySelectorAll("[data-choice]")];
-  const figures = panel.querySelectorAll("[data-figure]");
-  const orbits = panel.querySelectorAll("[data-orbit]");
-  const network = panel.querySelector(".network-map");
-  const figure = panel.querySelector(".focus-figure");
-  const controls = panel.querySelector(".focus-controls");
-  const buttons = panel.querySelectorAll("[data-focus-step]");
-  const media = network || figure;
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  const notes = panel.querySelector(".choice-notes");
-  const cycleDuration = 5000;
-  let cycleTimer, cycleDeadline, remaining = cycleDuration;
-  let pointerOver = false;
-  let activeIndex = 0;
-  let hovered = null;
-  let visible = false;
-  let paused = false;
-  try { paused = localStorage.getItem("siits.hero.playback") === "pause"; } catch { /* Keep browser motion settings. */ }
+function enableResearchNetwork(panel) {
+  const story = panel.closest(".network-story");
+  const map = panel.querySelector(".network-map");
+  const svg = map.querySelector("svg");
+  const topics = [...map.querySelectorAll("[data-choice]")].map(button => {
+    const note = document.getElementById(button.dataset.choice);
+    const orbit = map.querySelector('[data-orbit="' + note.id + '"]');
+    return { button, note, orbit, packet: orbit.nextElementSibling };
+  });
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const ease = value => {
+    const t = clamp(value, 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const ring = svg.querySelector("#orbit-ring");
+  const x = ring.cx.baseVal.value, y = ring.cy.baseVal.value, radius = ring.r.baseVal.value;
+  const stacked = matchMedia("(max-width: 760px)");
+  let pinned, pinTop, runway, entrance, hubLift, lastAssembly, frame, visible = false;
+  let packetReady = false, packetsRunning = false;
 
-  function highlightOrbit() {
-    orbits.forEach(path => path.classList.toggle("is-active",
-      path.dataset.orbit === (hovered || options[activeIndex].dataset.choice)));
+  function syncLayout() {
+    const captionHeight = Math.max(...topics.map(({ note }) => note.offsetHeight)) + 8;
+    const mapHeight = map.offsetHeight;
+    const viewHeight = document.documentElement.clientHeight;
+    const headerEdge = header.offsetHeight + 14;
+    const room = viewHeight - headerEdge - 14;
+    const captionGap = clamp(Math.round(viewHeight * .024), 12, 22);
+    // Include the outer orbit, label hit areas, and pointer parallax when fitting the map.
+    const labelHalf = Math.max(...topics.map(({ button }) => button.offsetWidth)) / 2;
+    const mapHalf = Math.max(svg.clientWidth * .51, svg.clientWidth * 162 / 470 + labelHalf) + 8;
+    const scale = Math.min(1.45, (document.documentElement.clientWidth / 2 - 10) / mapHalf,
+      (room - captionGap - captionHeight) / mapHeight);
+    // Leave the centered diagram and all captions in reading order on very short screens.
+    pinned = scale >= .72;
+    const stageHeight = mapHeight * scale + captionGap + captionHeight;
+    pinTop = Math.max(headerEdge, Math.round((viewHeight + headerEdge - stageHeight) / 2));
+    hubLift = viewHeight / 2 - pinTop - mapHeight * scale / 2;
+    entrance = pinned ? clamp(Math.round(viewHeight * (stacked.matches ? .27 : .35)), 125, 300) : 0;
+    runway = clamp(Math.round(viewHeight * (stacked.matches ? .57 : .65)), 200, 560);
+    story.style.setProperty("--network-pin", pinTop + "px");
+    story.style.setProperty("--network-runway", entrance + runway + "px");
+    story.style.setProperty("--network-entry", entrance + "px");
+    panel.style.setProperty("--network-scale", scale);
+    panel.style.setProperty("--network-map-margin", mapHeight * (scale - 1) / 2 + "px");
+    panel.style.setProperty("--network-caption-gap", captionGap + "px");
+    story.classList.toggle("is-scroll-story", pinned);
+    lastAssembly = undefined;
+    schedule();
   }
-  function select(index, automatic = false) {
-    if (network) notes.setAttribute("aria-live", automatic ? "off" : "polite");
-    activeIndex = Math.min(options.length - 1, Math.max(0, index));
-    const id = options[activeIndex].dataset.choice;
-    for (const option of options) {
-      const active = option.dataset.choice === id;
-      const note = document.getElementById(option.dataset.choice);
-      option.setAttribute("aria-pressed", String(active));
-      note.setAttribute("aria-hidden", String(!active));
-      note.classList.toggle("is-current", active);
-    }
-    figures.forEach(shape => shape.classList.toggle("is-current", shape.dataset.figure === id));
-    if (controls) {
-      controls.querySelector(".focus-index").textContent =
-        String(activeIndex + 1).padStart(2, "0") + " / " + String(options.length).padStart(2, "0");
-      buttons[0].disabled = activeIndex === 0;
-      buttons[1].disabled = activeIndex === options.length - 1;
-    }
-    highlightOrbit();
-    if (network) {
-      clearTimeout(cycleTimer);
-      cycleTimer = undefined;
-      remaining = cycleDuration;
-      syncCycle();
+
+  function paintAssembly(progress) {
+    if (progress === lastAssembly) return;
+    lastAssembly = progress;
+    const reveal = (start, end) => ease((progress - start) / (end - start));
+    const hub = reveal(0, .28);
+    const orbits = reveal(.17, .56);
+    map.style.setProperty("--assembly-lift", hubLift * (1 - orbits) + "px");
+    map.style.setProperty("--hub-reveal", reveal(0, .14));
+    map.style.setProperty("--hub-scale", .62 + .38 * hub);
+    map.style.setProperty("--hub-charge", .23 * hub * (1 - orbits));
+    map.style.setProperty("--orbital-glow-scale", .46 + .54 * orbits);
+    map.style.setProperty("--orbit-reveal", orbits);
+    map.style.setProperty("--orbit-depth", .58 + .42 * orbits);
+    map.style.setProperty("--orbit-detail", reveal(.37, .63));
+    map.style.setProperty("--connection-reveal", reveal(.40, .72));
+    topics.forEach(({ button }, index) => {
+      const stagger = index * .035;
+      const label = reveal(.55 + stagger, .73 + stagger);
+      button.style.setProperty("--label-reveal", label);
+      button.style.setProperty("--label-pointer", label >= .35 ? "auto" : "none");
+    });
+    panel.style.setProperty("--caption-reveal", reveal(.88, 1));
+
+    const ready = progress >= .82;
+    if (packetReady !== ready) {
+      packetReady = ready;
+      if (!ready) svg.setCurrentTime?.(0);
+      syncPackets();
     }
   }
-  options.forEach((option, index) => {
-    option.setAttribute("aria-controls", option.dataset.choice);
-    option.addEventListener("click", () => select(index));
-    if (network) {
-      for (const [event, value] of [["pointerenter", option.dataset.choice], ["pointerleave", null],
-        ["focus", option.dataset.choice], ["blur", null]]) {
-        option.addEventListener(event, () => { hovered = value; highlightOrbit(); });
+
+  function paint() {
+    frame = undefined;
+    const animate = pinned && motionEnabled();
+    let position = 0;
+    let assembly = 1;
+    if (pinned) {
+      const travel = pinTop - story.getBoundingClientRect().top;
+      position = clamp((travel - entrance) / runway, 0, 1) * (topics.length - 1);
+      if (animate) assembly = clamp(travel / entrance, 0, 1);
+    } else {
+      const line = header.offsetHeight + 24;
+      topics.forEach(({ note }, index) => {
+        if (note.getBoundingClientRect().top <= line) position = index;
+      });
+    }
+    paintAssembly(assembly);
+    const power = ease((assembly - .82) / .12);
+    const current = Math.round(position);
+    const left = Math.min(topics.length - 2, Math.floor(position));
+    const blend = ease((position - left - .32) / .36);
+    topics.forEach((topic, index) => {
+      const active = index === current;
+      if (topic.active !== active) {
+        topic.button.setAttribute("aria-pressed", String(active));
+        topic.orbit.classList.toggle("is-active", active);
+        topic.active = active;
       }
-    }
-  });
-  panel.addEventListener("keydown", event => {
-    if (!event.target.closest("button") || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
-    select(event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
-      : activeIndex + (event.key === "ArrowLeft" ? -1 : 1));
-    options[activeIndex].focus();
-  });
-  buttons.forEach(button => button.addEventListener("click", () => {
-    select(activeIndex + Number(button.dataset.focusStep));
-    if (button.disabled) options[activeIndex].focus();
-  }));
-  if (figure) {
-    let touch;
-    figure.addEventListener("touchstart", event => {
-      touch = event.touches.length === 1 ? event.touches[0] : null;
-    }, {passive:true});
-    figure.addEventListener("touchend", event => {
-      if (!touch) return;
-      const dx = event.changedTouches[0].clientX - touch.clientX;
-      const dy = event.changedTouches[0].clientY - touch.clientY;
-      touch = null;
-      if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.5) select(activeIndex + (dx < 0 ? 1 : -1));
-    }, {passive:true});
-    figure.addEventListener("touchcancel", () => { touch = null; });
-    controls.hidden = false;
+      const hidden = pinned ? String(!active || assembly <= .88) : null;
+      if (topic.hidden !== hidden) {
+        if (hidden === null) topic.note.removeAttribute("aria-hidden");
+        else topic.note.setAttribute("aria-hidden", hidden);
+        topic.hidden = hidden;
+      }
+      const weight = animate ? power * (index === left ? 1 - blend : index === left + 1 ? blend : 0) : Number(active);
+      const light = weight.toFixed(3);
+      if (topic.light !== light) {
+        for (const element of [topic.button, topic.orbit, topic.packet]) {
+          element.style.setProperty("--topic-weight", light);
+        }
+        topic.light = light;
+      }
+      if (!active) return;
+      // Hand the text slot to the dominant topic without layering two paragraphs.
+      const opacity = (animate ? .80 + .20 * weight : 1).toFixed(3);
+      if (topic.opacity !== opacity) {
+        topic.note.style.setProperty("--topic-opacity", opacity);
+        topic.opacity = opacity;
+      }
+      const offset = animate ? (index === left ? -7 * blend : 7 * (1 - blend)) : 0;
+      const shift = offset.toFixed(2) + "px";
+      if (topic.shift !== shift) {
+        topic.note.style.setProperty("--topic-shift", shift);
+        topic.shift = shift;
+      }
+    });
   }
-  const svg = network?.querySelector("svg");
-  if (svg) {
-    const ring = svg.querySelector("#orbit-ring");
-    const x = ring.cx.baseVal.value, y = ring.cy.baseVal.value, radius = ring.r.baseVal.value;
-    for (const path of orbits) {
-      const [, , bendX, bendY, nodeX, nodeY] = path.getAttribute("d").match(/-?\d+(?:\.\d+)?/g).map(Number);
-      const dx = bendX - x, dy = bendY - y;
-      const scale = radius / Math.hypot(dx, dy);
-      path.setAttribute("d", `M${x + dx * scale} ${y + dy * scale} Q${bendX} ${bendY} ${nodeX} ${nodeY}`);
-    }
+  function schedule() {
+    if (frame === undefined) frame = requestAnimationFrame(paint);
   }
-  const scene = panel.closest(".immersive-scenes");
-  const transferring = () => scene?.classList.contains("is-transferring");
+
+  function jump(index, focusButton = false) {
+    const topic = topics[index];
+    if (pinned) {
+      if (focusButton) topic.button.focus({ preventScroll: true });
+      const top = scrollY + story.getBoundingClientRect().top - pinTop + entrance + runway * index / (topics.length - 1);
+      window.scrollTo({ top, behavior: "instant" });
+    } else {
+      const top = scrollY + topic.note.getBoundingClientRect().top - header.offsetHeight - 20;
+      window.scrollTo({ top, behavior: "instant" });
+      topic.note.focus({ preventScroll: true });
+    }
+    schedule();
+  }
+
+  for (const [index, { button, note, orbit }] of topics.entries()) {
+    button.setAttribute("aria-controls", note.id);
+    note.tabIndex = -1;
+    button.addEventListener("click", () => jump(index));
+    button.addEventListener("keydown", event => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const target = event.key === "Home" ? 0 : event.key === "End" ? topics.length - 1
+        : clamp(index + (event.key === "ArrowLeft" ? -1 : 1), 0, topics.length - 1);
+      jump(target, true);
+    });
+    const [, , bendX, bendY, nodeX, nodeY] = orbit.getAttribute("d").match(/-?\d+(?:\.\d+)?/g).map(Number);
+    const dx = bendX - x, dy = bendY - y;
+    const scale = radius / Math.hypot(dx, dy);
+    orbit.setAttribute("d", `M${x + dx * scale} ${y + dy * scale} Q${bendX} ${bendY} ${nodeX} ${nodeY}`);
+  }
+
   function clearParallax() {
-    media.style.removeProperty("--media-x");
-    media.style.removeProperty("--media-y");
+    map.style.removeProperty("--media-x");
+    map.style.removeProperty("--media-y");
   }
-  function syncCycle() {
-    if (!network) return;
-    const canCycle = visible && !document.hidden && !motion.matches && !paused
-      && !pointerOver && !panel.querySelector(":focus-visible");
-    if (canCycle && cycleTimer === undefined) {
-      cycleDeadline = performance.now() + remaining;
-      cycleTimer = setTimeout(() => {
-        cycleTimer = undefined;
-        select((activeIndex + 1) % options.length, true);
-      }, remaining);
-    } else if (!canCycle && cycleTimer !== undefined) {
-      clearTimeout(cycleTimer);
-      cycleTimer = undefined;
-      remaining = Math.max(0, cycleDeadline - performance.now());
-    }
-  }
-  function syncMotion() {
-    const active = visible && !document.hidden && !motion.matches && !paused;
-    if (active && !transferring()) svg?.unpauseAnimations?.();
-    else { svg?.pauseAnimations?.(); clearParallax(); }
+  function syncPackets() {
+    const active = visible && !document.hidden && motionEnabled() && packetReady;
+    if (active === packetsRunning) return;
+    packetsRunning = active;
+    if (active) svg.unpauseAnimations?.();
+    else svg.pauseAnimations?.();
     panel.classList.toggle("choice-motion-paused", !active);
   }
-  function syncVisibilityAndPlayback() {
-    syncMotion();
-    syncCycle();
+  function syncMotion() {
+    if (!visible || document.hidden || !motionEnabled()) clearParallax();
+    syncPackets();
+    schedule();
   }
+
   if ("IntersectionObserver" in window) {
     new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting && entry.intersectionRatio > 0;
-      syncVisibilityAndPlayback();
-    }, { threshold: Number.EPSILON }).observe(media);
+      visible = entry.intersectionRatio >= .015;
+      syncMotion();
+    }, { threshold: .015 }).observe(map);
+  } else {
+    visible = true;
   }
-  media.addEventListener("pointermove", event => {
-    if (!visible || motion.matches || paused || transferring() || event.pointerType !== "mouse") return;
-    const box = media.getBoundingClientRect();
-    media.style.setProperty("--media-x", ((event.clientX - box.left) / box.width - .5) * 13 + "px");
-    media.style.setProperty("--media-y", ((event.clientY - box.top) / box.height - .5) * 11 + "px");
-  }, {passive:true});
-  media.addEventListener("pointerleave", clearParallax);
-  if (network) {
-    panel.addEventListener("pointerenter", event => {
-      if (event.pointerType === "touch") return;
-      pointerOver = true;
-      syncCycle();
-    });
-    panel.addEventListener("pointerleave", () => { pointerOver = false; syncCycle(); });
-    panel.addEventListener("focusin", syncCycle);
-    panel.addEventListener("focusout", () => queueMicrotask(syncCycle));
-    panel.addEventListener("keydown", syncCycle);
+  if ("ResizeObserver" in window) {
+    const layout = new ResizeObserver(syncLayout);
+    for (const { note } of topics) layout.observe(note);
+    layout.observe(map);
+    layout.observe(header);
   }
-  scene?.addEventListener("siits:handoff", syncMotion);
-  motion.addEventListener("change", syncVisibilityAndPlayback);
-  document.addEventListener("visibilitychange", syncVisibilityAndPlayback);
-  document.addEventListener("siits:playback", event => { paused = event.detail === "pause"; syncVisibilityAndPlayback(); });
-  select(0);
-  panel.classList.add("choices-ready");
-  syncMotion();
+  window.addEventListener("resize", syncLayout);
+  window.addEventListener("scroll", schedule, { passive: true });
+  map.addEventListener("pointermove", event => {
+    if (!visible || !motionEnabled() || event.pointerType !== "mouse") return;
+    const box = map.getBoundingClientRect();
+    map.style.setProperty("--media-x", ((event.clientX - box.left) / box.width - .5) * 13 + "px");
+    map.style.setProperty("--media-y", ((event.clientY - box.top) / box.height - .5) * 11 + "px");
+  }, { passive: true });
+  map.addEventListener("pointerleave", clearParallax);
+  document.addEventListener("visibilitychange", syncMotion);
+  document.addEventListener("siits:playback", syncMotion);
+  svg.pauseAnimations?.();
+  panel.classList.add("choices-ready", "choice-motion-paused");
+  syncLayout();
 }
 
-const posterFile = proposalForm.elements.pdf;
-const postDrop = document.getElementById("poster-drop");
-const postFileStatus = document.getElementById("poster-file-status");
-function showPosterFile() {
-  const file = posterFile.files[0];
-  const error = !file ? "" : !/\.pdf$/i.test(file.name) || (file.type && file.type !== "application/pdf")
-    ? "Choose a PDF file." : file.size > 10 * 1024 * 1024 ? "Choose a PDF of 10 MB or smaller." : "";
-  posterFile.setCustomValidity(error);
-  postFileStatus.textContent = error || (file ? file.name + " selected." : "");
-  if (error) posterFile.setAttribute("aria-invalid", "true");
-  else posterFile.removeAttribute("aria-invalid");
-}
-posterFile.addEventListener("change", showPosterFile);
-proposalForm.addEventListener("reset", () => setTimeout(showPosterFile, 0));
-if ("DataTransfer" in window) {
-  postDrop.hidden = false;
-  postDrop.addEventListener("dragover", event => {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    postDrop.classList.add("is-over");
-  });
-  postDrop.addEventListener("dragleave", () => postDrop.classList.remove("is-over"));
-  postDrop.addEventListener("drop", event => {
-    event.preventDefault();
-    postDrop.classList.remove("is-over");
-    if (event.dataTransfer.files.length !== 1) {
-      postFileStatus.textContent = "Drop one PDF at a time.";
-      return;
-    }
-    posterFile.files = event.dataTransfer.files;
-    setMessage(proposalForm, "");
-    updateProposalProgress();
-    showPosterFile();
-  });
-}
+enableResearchNetwork(document.querySelector(".network"));
 
 const rsvp = document.getElementById("registration-form");
 const requiredRsvp = [...rsvp.querySelectorAll("[required]")];
@@ -433,127 +461,22 @@ rsvp.addEventListener("input", updateRsvpProgress);
 rsvp.addEventListener("reset", () => setTimeout(updateRsvpProgress, 0));
 updateRsvpProgress();
 
-function enableFooterField(canvas) {
-  const context = canvas.getContext("2d");
-  if (!context || !("IntersectionObserver" in window)) return;
-  const footer = canvas.parentElement;
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  let playback = null;
-  try { playback = localStorage.getItem("siits.hero.playback"); } catch { /* Use browser motion preferences. */ }
-  const motionAllowed = () => !motion.matches && playback !== "pause";
-  const palette = getComputedStyle(footer);
-  const blue = palette.getPropertyValue("--wire-mid").trim();
-  const cyan = palette.getPropertyValue("--wire-highlight").trim();
-  const particles = Array.from({length:18}, (_, i) => ({
-    u: ((i + 1) * .618034) % 1, v: ((i + 1) * .754878) % 1, x:0, y:0
-  }));
-  let width = 0, height = 0, visible = false, frame, previous, time = 0;
-  let targetX = 0, targetY = 0, x = 0, y = 0, strength = 0, inside = false;
-  function draw(now) {
-    const delta = previous === undefined ? 0 : Math.min((now - previous) / 1000, .05);
-    previous = now;
-    time += delta;
-    const ease = 1 - Math.exp(-delta * 6);
-    x += (targetX - x) * ease;
-    y += (targetY - y) * ease;
-    strength += ((inside ? 1 : 0) - strength) * ease;
-    context.clearRect(0, 0, width, height);
-    if (strength > .01) {
-      const glow = context.createRadialGradient(x,y,0,x,y,160);
-      glow.addColorStop(0, cyan + "25");
-      glow.addColorStop(1, "transparent");
-      context.globalAlpha = strength;
-      context.fillStyle = glow;
-      context.fillRect(x-160,y-160,320,320);
-    }
-    const count = width < 650 ? 9 : particles.length;
-    for (let i = 0; i < count; i++) {
-      const point = particles[i];
-      point.x = (point.u + Math.sin(time * .18 + i) * .019) * width;
-      point.y = (point.v + Math.cos(time * .21 + i) * .037) * height;
-      context.globalAlpha = .19;
-      context.fillStyle = blue;
-      context.fillRect(point.x, point.y, 1.5, 1.5);
-      for (let j = 0; j < i; j++) {
-        const other = particles[j];
-        const distance = Math.hypot(point.x-other.x, point.y-other.y);
-        if (distance >= 97) continue;
-        context.globalAlpha = (1 - distance / 97) * .16;
-        context.strokeStyle = blue;
-        context.beginPath();
-        context.moveTo(point.x, point.y);
-        context.lineTo(other.x, other.y);
-        context.stroke();
-      }
-    }
-    context.globalAlpha = 1;
-    frame = requestAnimationFrame(draw);
-  }
-  function sync() {
-    if (visible && !document.hidden && motionAllowed() && width && height) {
-      if (frame === undefined) frame = requestAnimationFrame(draw);
-    } else {
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      frame = previous = undefined;
-      if (!motionAllowed()) context.clearRect(0,0,width,height);
-    }
-  }
-  new ResizeObserver(() => {
-    width = canvas.clientWidth;
-    height = canvas.clientHeight;
-    const scale = Math.min(devicePixelRatio, 1.25);
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    context.setTransform(scale,0,0,scale,0,0);
-    sync();
-  }).observe(footer);
-  new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
-    sync();
-  }).observe(footer);
-  footer.addEventListener("pointermove", event => {
-    if (event.pointerType === "touch" || !motionAllowed()) return;
-    const bounds = canvas.getBoundingClientRect();
-    targetX = event.clientX - bounds.left;
-    targetY = event.clientY - bounds.top;
-    if (!inside && strength < .02) { x = targetX; y = targetY; }
-    inside = true;
-  }, {passive:true});
-  footer.addEventListener("pointerleave", () => { inside = false; });
-  document.addEventListener("visibilitychange", sync);
-  motion.addEventListener("change", sync);
-  document.addEventListener("siits:playback", event => { playback = event.detail; sync(); });
-}
-if ("IntersectionObserver" in window && "ResizeObserver" in window) {
-  const footerCanvas = document.querySelector(".footer-field");
-  const footerObserver = new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting) return;
-    footerObserver.disconnect();
-    enableFooterField(footerCanvas);
-  });
-  footerObserver.observe(footerCanvas);
-}
-
 function enablePortraitGallery(gallery) {
   const track = gallery.querySelector(".portrait-track");
   const profiles = Array.from(track.children);
   const controls = gallery.querySelector(".portrait-controls");
   const playback = controls.querySelector("[data-portrait-playback]");
   const progress = gallery.querySelector(".portrait-progress");
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const speed = 30;
-  let sitePaused = false;
   let paused = false, visible = false;
   let count = 0, step = 0, width = 0, cardWidth = 0;
   let first = 0, offset = 0;
   let frame, previousTime, slide, drag;
-  try { sitePaused = localStorage.getItem("siits.hero.playback") === "pause"; }
-  catch { /* Follow the browser motion setting when storage is blocked. */ }
 
   const wrapIndex = index => (index + profiles.length) % profiles.length;
   const canMove = () => profiles.length > count && step > 0;
-  const motionAllowed = () => !motion.matches && !sitePaused;
-  const canAutoplay = () => !paused && !gallery.contains(document.activeElement);
+  const canAutoplay = () => !paused
+    && (document.activeElement === playback || !gallery.contains(document.activeElement));
 
   function move(distance) {
     const focused = document.activeElement;
@@ -586,7 +509,7 @@ function enablePortraitGallery(gallery) {
   }
 
   function syncFrame() {
-    const active = canMove() && visible && !document.hidden && motionAllowed() && !drag && (slide || canAutoplay());
+    const active = canMove() && visible && !document.hidden && motionEnabled() && !drag && (slide || canAutoplay());
     if (!active) {
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = previousTime = undefined;
@@ -613,19 +536,19 @@ function enablePortraitGallery(gallery) {
 
   function advance(direction) {
     if (!canMove() || drag || slide) return;
-    if (motionAllowed()) slide = { time: 0, moved: 0, distance: direction * step };
+    if (motionEnabled()) slide = { time: 0, moved: 0, distance: direction * step };
     else move(direction * step);
     syncFrame();
   }
 
   function syncPlayback() {
-    playback.disabled = motion.matches || sitePaused;
+    playback.disabled = !motionEnabled();
     const label = paused ? "Play Carousel" : "Pause Carousel";
     playback.setAttribute("aria-label", label);
     playback.title = label;
     playback.firstElementChild.textContent = paused ? "▶" : "Ⅱ";
-    gallery.classList.toggle("motion-paused", !motionAllowed());
-    if (!motionAllowed()) slide = undefined;
+    gallery.classList.toggle("motion-paused", !motionEnabled());
+    if (!motionEnabled()) slide = undefined;
     syncFrame();
   }
 
@@ -701,12 +624,8 @@ function enablePortraitGallery(gallery) {
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) track.addEventListener(type, endDrag);
   gallery.addEventListener("focusin", syncFrame);
   gallery.addEventListener("focusout", () => queueMicrotask(syncFrame));
-  motion.addEventListener("change", syncPlayback);
   document.addEventListener("visibilitychange", syncFrame);
-  document.addEventListener("siits:playback", event => {
-    sitePaused = event.detail === "pause";
-    syncPlayback();
-  });
+  document.addEventListener("siits:playback", syncPlayback);
   if ("IntersectionObserver" in window) {
     new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;

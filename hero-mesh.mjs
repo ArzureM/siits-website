@@ -87,7 +87,10 @@ function model(detail) {
         color: 0, opacity: .52 });
     }
   }
-  return { faces, lines, visor: glass, sensors };
+  const vertices = [...new Set([
+    ...faces.flatMap(face => face.points), ...lines.flatMap(line => line.points), ...glass
+  ])];
+  return { faces, lines, visor: glass, sensors, vertices };
 }
 
 export function projector(width, height, yaw, pitch, scale, centerX = width / 2, centerY = height / 2) {
@@ -102,9 +105,24 @@ export function projector(width, height, yaw, pitch, scale, centerX = width / 2,
   };
 }
 
-function headsetProjector(width, height, yaw, pitch, drift = 0, offset = 0, zoom = 1) {
-  return projector(width, height, yaw, pitch, Math.min(width / 3.8, height / 2.54) * zoom,
-    width * .51 + offset, height * .49 + drift);
+function fitHeadset(geometry, project, left, right, top, bottom) {
+  const projected = new Map();
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  for (const vertex of geometry.vertices) {
+    const point = project(vertex);
+    projected.set(vertex, point);
+    xMin = Math.min(xMin, point[0]);
+    xMax = Math.max(xMax, point[0]);
+    yMin = Math.min(yMin, point[1]);
+    yMax = Math.max(yMax, point[1]);
+  }
+  const ratio = Math.min(1, (right - left) / (xMax - xMin), (bottom - top) / (yMax - yMin));
+  const x = clamp((xMin + xMax - (xMax - xMin) * ratio) / 2, left, right - (xMax - xMin) * ratio);
+  const y = clamp((yMin + yMax - (yMax - yMin) * ratio) / 2, top, bottom - (yMax - yMin) * ratio);
+  return vertex => {
+    const [px, py, depth] = projected.get(vertex) || project(vertex);
+    return [x + (px - xMin) * ratio, y + (py - yMin) * ratio, depth];
+  };
 }
 
 function paintHeadset(ctx, geometry, colors, project, age, lamp = null, front = 1) {
@@ -216,24 +234,28 @@ function paintHeadset(ctx, geometry, colors, project, age, lamp = null, front = 
   ctx.globalAlpha = 1;
 }
 
-export function mount(canvas) {
+export function mount(canvas, motionEnabled) {
   const visual = canvas.parentElement;
+  const fallback = visual.querySelector(".mesh-fallback");
   const hero = visual.closest(".hero");
   const handle = visual.querySelector(".headset-drag");
   const scenes = hero.closest(".immersive-scenes");
   const about = scenes.querySelector("#about");
   const focus = scenes.querySelector("#research");
   const navigation = document.querySelector(".site-header");
-  const movingText = [...scenes.querySelectorAll(".hero-kicker, .hero-copy h1, .hero-intro, .editorial > div, .choice-notes, .focus-header h2")];
-  const backdrop = scenes.querySelector(".hero-atmosphere");
+  const movingText = [...scenes.querySelectorAll(".hero-kicker, .hero-copy h1, .hero-intro, .editorial > div, #focus-title, .focus-copy")];
+  const chapters = [...focus.querySelectorAll(".focus-chapter")];
+  const chapterLinks = [...focus.querySelectorAll(".focus-progress a")];
+  const progress = focus.querySelector(".focus-progress");
+  const title = document.createRange();
+  title.selectNodeContents(hero.querySelector("h1"));
+  const backdrop = hero.closest("main").querySelector(".hero-atmosphere");
   const stage = backdrop.parentElement;
   const ctx = canvas.getContext("2d");
   const ambient = backdrop.getContext("2d");
   if (!ctx || !ambient) throw new Error("Hero canvas 2D context is unavailable.");
   const palette = getComputedStyle(visual);
   const colors = ["highlight", "mid", "shadow"].map(key => palette.getPropertyValue("--wire-" + key).trim());
-  const toggle = hero.querySelector(".motion-toggle");
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const lowPower = (navigator.hardwareConcurrency || 4) <= 4;
   const hoverPointer = matchMedia("(hover: hover) and (pointer: fine)");
   const pointer = { x: 0, y: 0, goalX: 0, goalY: 0, strength: 0, inside: false };
@@ -241,25 +263,17 @@ export function mount(canvas) {
   const lamp = { x: 0, y: 0, strength: 0, pulse: 0 };
   const drag = { id: null, x: 0, y: 0, yaw: 0, pitch: 0, vx: 0, vy: 0, time: 0, release: -10 };
   let width, height, fieldWidth, fieldHeight, frame, previous, geometry, rect, canvasRect;
-  let small, scrollFrame, first = 0, second = 0;
-  const overscan = 28;
-  let grid, particles, lastParallax, depth = 0, handoff = false;
+  let small, large, scrollFrame, first = 0, titleBuffer = 0, headsetScale = 0;
+  let activeChapter = -1, lastEnabled;
+  const overscan = 40;
+  let grid, particles, lastParallax, depth = 0, fieldShade = 1, lastShade;
   const copyLayers = [
     ["heading", .00, .44, .55],
     ["description", .06, .49, .46],
     ["support", .12, .53, .36]
   ];
-  let visible = false, age = 1.45, tiltX = 0, tiltY = 0;
+  let visible = false, fieldVisible = false, age = 1.45, tiltX = 0, tiltY = 0;
 
-  const playbackKey = "siits.hero.playback";
-  let playback = null;
-  try {
-    const saved = localStorage.getItem(playbackKey);
-    if (saved === "play" || saved === "pause") playback = saved;
-  } catch {
-    // The control still works for this page when storage is unavailable.
-  }
-  const motionEnabled = () => !reduced.matches && playback !== "pause";
   let failed = false;
 
   function reportFailure(error) {
@@ -267,15 +281,18 @@ export function mount(canvas) {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = previous = undefined;
     visual.classList.remove("is-ready");
+    fallback.hidden = false;
     canvas.style.removeProperty("opacity");
     backdrop.hidden = true;
     stage.style.removeProperty("--light-x");
     stage.style.removeProperty("--light-y");
     scenes.removeAttribute("style");
-    scenes.classList.remove("is-transferring");
-    scenes.dispatchEvent(new Event("siits:handoff", { bubbles: true }));
+    chapters.forEach(chapter => {
+      chapter.removeAttribute("style");
+      chapter.classList.remove("is-playing");
+    });
     movingText.forEach(layer => layer.style.removeProperty("--nav-cutoff"));
-    handle.hidden = toggle.hidden = true;
+    handle.hidden = true;
     finishDrag();
     console.error("SIITS hero renderer failed:", error);
   }
@@ -318,25 +335,34 @@ export function mount(canvas) {
 
   function paintField() {
     if (!grid) return;
-    const x = motionEnabled() ? tiltX : 0;
-    const y = motionEnabled() ? tiltY : 0;
-    const position = [x * 5, y * 4 - depth * 5, x * 17, y * 12 - depth * 16, x * 28, y * 21 - depth * 12];
-    if (lastParallax && position.every((value, i) => Math.abs(value - lastParallax[i]) < .2)) return;
+    const enabled = motionEnabled();
+    const x = enabled ? tiltX : 0;
+    const y = enabled ? tiltY : 0;
+    const driftX = enabled ? Math.sin(age * .34) * 9 : 0;
+    const driftY = enabled ? Math.cos(age * .28) * 7 : 0;
+    const position = [x * 5, y * 4 - depth * 5, x * 17 + driftX, y * 12 - depth * 16 + driftY,
+      x * 28, y * 21 - depth * 12];
+    if (lastParallax && Math.abs(fieldShade - lastShade) < .012
+      && position.every((value, i) => Math.abs(value - lastParallax[i]) < .2)) return;
+    if (!lastParallax || position[4] !== lastParallax[4] || position[5] !== lastParallax[5]) {
+      stage.style.setProperty("--light-x", position[4].toFixed(2) + "px");
+      stage.style.setProperty("--light-y", position[5].toFixed(2) + "px");
+    }
     lastParallax = position;
-    const [gridX, gridY, dustX, dustY, lightX, lightY] = position;
+    lastShade = fieldShade;
+    const [gridX, gridY, dustX, dustY] = position;
     ambient.clearRect(0, 0, fieldWidth, fieldHeight);
+    ambient.globalAlpha = fieldShade;
     ambient.drawImage(grid, gridX - overscan, gridY - overscan);
+    ambient.globalAlpha = 1;
     ambient.drawImage(particles, dustX - overscan, dustY - overscan);
-    stage.style.setProperty("--light-x", lightX.toFixed(2) + "px");
-    stage.style.setProperty("--light-y", lightY.toFixed(2) + "px");
   }
 
   const smoothstep = value => {
     const t = clamp(value, 0, 1);
     return t * t * (3 - 2 * t);
   };
-  function stageProgress(section) {
-    const top = section.getBoundingClientRect().top;
+  function stageProgress(top) {
     const start = Math.min(fieldHeight * .94, top + scrollY);
     return clamp((start - top) / (fieldHeight * .72), 0, 1);
   }
@@ -363,40 +389,69 @@ export function mount(canvas) {
     }
   }
 
-  function updateStage() {
-    trackHero();
-    if (rect.top > fieldHeight || focus.getBoundingClientRect().bottom <= 0) return;
-    const enabled = motionEnabled();
-    const fromHero = enabled ? stageProgress(about) : 0;
-    const fromAbout = enabled ? stageProgress(focus) : 0;
-    first = smoothstep(fromHero);
-    second = smoothstep(fromAbout);
-    depth = enabled ? clamp(-rect.top / fieldHeight, 0, 1) : 0;
-    const transferring = (fromHero > 0 && fromHero < 1) || (fromAbout > 0 && fromAbout < 1);
-    if (transferring !== handoff) {
-      handoff = transferring;
-      scenes.classList.toggle("is-transferring", handoff);
-      scenes.dispatchEvent(new Event("siits:handoff", { bubbles: true }));
+  function updateFocus(focusBounds, enabled) {
+    let nearest = -1;
+    let distance = Infinity;
+    if (focusBounds.top < fieldHeight && focusBounds.bottom > 0) {
+      const positions = chapters.map(chapter => chapter.getBoundingClientRect());
+      positions.forEach((bounds, index) => {
+        const position = clamp((bounds.top + bounds.height / 2 - fieldHeight * .49) / (fieldHeight * .63), -1, 1);
+        if (Math.abs(position) < distance && bounds.bottom > 74 && bounds.top < fieldHeight) {
+          distance = Math.abs(position);
+          nearest = index;
+        }
+        const progress = enabled ? position : 0;
+        const style = chapters[index].style;
+        style.setProperty("--chapter-copy-y", (progress * (small ? -15 : -34)).toFixed(2) + "px");
+        style.setProperty("--chapter-model-y", (progress * (small ? -19 : -45)).toFixed(2) + "px");
+        style.setProperty("--chapter-turn", (progress * 22).toFixed(2) + "deg");
+        style.setProperty("--chapter-scale", (1 - Math.abs(progress) * .19).toFixed(3));
+        style.setProperty("--chapter-opacity", (1 - Math.abs(progress) * .28).toFixed(3));
+      });
     }
+    if (nearest === activeChapter && enabled === lastEnabled) return;
+    chapters.forEach((chapter, index) => {
+      const active = index === nearest;
+      chapter.classList.toggle("is-playing", active && enabled);
+      if (active) chapterLinks[index].setAttribute("aria-current", "location");
+      else chapterLinks[index].removeAttribute("aria-current");
+    });
+    activeChapter = nearest;
+    lastEnabled = enabled;
+  }
+
+  function updateStage() {
+    const enabled = motionEnabled();
+    const focusBounds = focus.getBoundingClientRect();
+    updateFocus(focusBounds, enabled && !document.hidden);
+    fieldShade = 1 - .42 * smoothstep(1 - focusBounds.bottom / (fieldHeight * .72));
+    if (focusBounds.bottom <= 0) {
+      paintField();
+      return;
+    }
+    trackHero();
+    if (rect.top > fieldHeight) return;
+    const fromHero = enabled ? stageProgress(about.getBoundingClientRect().top) : 0;
+    const fromAbout = enabled ? stageProgress(focusBounds.top) : 0;
+    first = smoothstep(fromHero);
+    depth = enabled ? clamp(-rect.top / fieldHeight, 0, 1) : 0;
     foreground("hero", 1, fromHero);
     foreground("about", enabled ? fromHero : 1, fromAbout);
-    foreground("focus", enabled ? fromAbout : 1, 0);
     updateDrag();
-    for (const [name, value] of Object.entries({
-      "headset-shift": Math.min(Math.max(0, -rect.top) * .62, fieldHeight * .27) * smoothstep(first * 7) + "px",
-      "network-shift": ((1 - first) * 25 - second * fieldHeight * (small ? .26 : .12)) * Number(enabled) + "px",
-      "figure-shift": (1 - second) * (small ? 13 : 28) * Number(enabled) + "px",
-      "orbit-alpha": 1 - Math.sin(first * Math.PI) * .34 - second * .62,
-      "focus-alpha": 1 - Math.sin(second * Math.PI) * .32
-    })) scenes.style.setProperty("--" + name, value);
+    const headsetShift = Math.min(Math.max(0, -rect.top) * .62, fieldHeight * .27) * smoothstep(first * 7);
+    scenes.style.setProperty("--headset-shift", headsetShift + "px");
     // Keep moving copy out of the translucent sticky navigation during a handoff.
-    const navEdge = enabled || reduced.matches ? navigation?.getBoundingClientRect().bottom || 0 : 0;
-    const cutoffs = movingText.map(layer => navEdge ? Math.max(0, navEdge - layer.getBoundingClientRect().top) : 0);
+    const navEdge = navigation?.getBoundingClientRect().bottom || 0;
+    const progressBottom = progress.getBoundingClientRect().bottom;
+    const cutoffs = movingText.map(layer => {
+      const edge = fieldWidth <= 900 && layer.classList.contains("focus-copy") ? Math.max(navEdge, progressBottom) : navEdge;
+      return edge ? Math.max(0, edge - layer.getBoundingClientRect().top) : 0;
+    });
     movingText.forEach((layer, i) => layer.style.setProperty("--nav-cutoff", cutoffs[i] ? cutoffs[i] + 2 + "px" : "0px"));
     canvasRect = canvas.getBoundingClientRect();
     canvas.style.opacity = String(1 - smoothstep(first * 1.17));
     paintField();
-    draw();
+    if (first < 1) draw();
   }
   function scheduleStage() {
     if (!failed && scrollFrame === undefined) scrollFrame = requestAnimationFrame(paintStage);
@@ -406,33 +461,39 @@ export function mount(canvas) {
     if (!width || !height || !fieldWidth || !fieldHeight) return;
     const still = !motionEnabled();
     const t = still ? 1.8 : age;
-    const influence = still ? 0 : 1 - smoothstep(first * 4);
-    const yaw = .47 + first * .94 + (Math.sin(t * .53) * .085 + tiltX * .31 + drag.yaw) * influence;
-    const pitch = -.34 + first * .31 + (tiltY * .20 + drag.pitch) * influence;
+    const influence = still ? 0 : 1 - smoothstep(first);
+    const yaw = .47 + first * .94 + (Math.sin(t * .79) * .115 + tiltX * .31 + drag.yaw) * influence;
+    const pitch = -.34 + first * .31 + (Math.sin(t * .92 + .7) * .043 + tiltY * .20 + drag.pitch) * influence;
     ctx.clearRect(0, 0, width, height);
     if (first >= 1) return;
-    const float = (Math.sin(t * 1.13) * 4 + tiltY * 21) * influence;
-    lamp.x = pointer.x + rect.left - canvasRect.left;
-    lamp.y = pointer.y + rect.top - canvasRect.top;
+    const float = (Math.sin(t * 1.18) * clamp(height * .023, 6, 14) + tiltY * 21) * influence;
+    lamp.x = pointer.x - canvasRect.left;
+    lamp.y = pointer.y - canvasRect.top;
     lamp.strength = pointer.strength * influence * .43;
     lamp.pulse = Math.max(0, 1 - (age - pulse.time) / .58) * influence * .19;
-    const project = headsetProjector(width, height, yaw, pitch, float - first * height * .095 - depth * 18,
-      tiltX * 34 * influence - first * width * .11, 1 - depth * .10 - first * .12);
-    paintHeadset(ctx, geometry, colors, project,
+    const project = projector(width, height, yaw, pitch, headsetScale * (1 - depth * .10 - first * .12),
+      width * .52 + tiltX * 34 * influence - first * width * .11,
+      height * .49 + float - first * height * .095 - depth * 18);
+    const fitted = fitHeadset(geometry, project, 4 + titleBuffer * (1 - first), width - 4, 6, height - 6);
+    paintHeadset(ctx, geometry, colors, fitted,
       t, influence ? lamp : null, clamp(Math.cos(yaw) * 1.5, 0, 1));
-
+    if (!visual.classList.contains("is-ready")) {
+      fallback.hidden = true;
+      visual.classList.add("is-ready");
+    }
   }
   function tick(now) {
-    const dt = previous === undefined ? 0 : Math.min((now - previous) / 1000, .045);
+    const elapsed = previous === undefined ? 0 : (now - previous) / 1000;
     previous = now;
-    age += dt;
+    age += Math.min(elapsed, .25);
+    const dt = Math.min(elapsed, .045);
     const smooth = 1 - Math.exp(-dt * 10);
     pointer.x += (pointer.goalX - pointer.x) * smooth;
     pointer.y += (pointer.goalY - pointer.y) * smooth;
     pointer.strength += ((pointer.inside ? 1 : 0) - pointer.strength) * smooth;
     const hover = drag.id === null && age - drag.release > 1.2 ? pointer.strength : 0;
     tiltX += (((pointer.x / fieldWidth) * 2 - 1) * hover - tiltX) * smooth;
-    const unitY = clamp(((pointer.y + rect.top) / fieldHeight) * 2 - 1, -1, 1);
+    const unitY = clamp(pointer.y / fieldHeight * 2 - 1, -1, 1);
     tiltY += (unitY * hover - tiltY) * smooth;
     if (drag.id === null) {
       const friction = Math.exp(-dt * 5);
@@ -447,7 +508,7 @@ export function mount(canvas) {
     }
     try {
       paintField();
-      if (!handoff && first < 1) draw();
+      if (visible && first * 1.17 < 1) draw();
       frame = requestAnimationFrame(tick);
     } catch (error) {
       reportFailure(error);
@@ -462,14 +523,13 @@ export function mount(canvas) {
     if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
   }
   function updateDrag() {
-    const available = motionEnabled() && first === 0;
+    const available = visible && motionEnabled() && first === 0;
     if (!available) finishDrag();
     handle.hidden = !available;
   }
   function sync() {
     if (failed) return;
-    const enabled = motionEnabled();
-    const moving = visible && !document.hidden && enabled;
+    const moving = grid && (visible || fieldVisible) && !document.hidden && motionEnabled();
     if (!moving) {
       finishDrag();
       if (frame !== undefined) cancelAnimationFrame(frame);
@@ -477,8 +537,6 @@ export function mount(canvas) {
     }
     if (moving && frame === undefined) frame = requestAnimationFrame(tick);
     updateDrag();
-    toggle.hidden = reduced.matches;
-    toggle.textContent = enabled ? "Pause Animation" : "Play Animation";
   }
   function trackHero() {
     rect = hero.getBoundingClientRect();
@@ -491,6 +549,13 @@ export function mount(canvas) {
     fieldWidth = backdrop.clientWidth;
     fieldHeight = backdrop.clientHeight;
     small = fieldWidth <= 650;
+    large = fieldWidth >= 951;
+    const gridWidth = hero.querySelector(".hero-grid").clientWidth;
+    const baseWidth = small ? width : gridWidth * (fieldWidth <= 1100 ? .54 : .56);
+    const baseHeight = small ? clamp(fieldWidth * .51, 160, 292) : height * .98;
+    headsetScale = Math.min(baseWidth / 3.8, baseHeight / 2.54) * 1.24 * (large ? 1.14 : 1);
+    const titleOverlap = large ? Math.min(83, fieldWidth * .059) : -2;
+    titleBuffer = small ? 0 : clamp(title.getBoundingClientRect().right - canvasRect.left - titleOverlap, 0, width * .42);
     geometry = model(small || lowPower ? 24 : 36);
     const ratio = Math.min(devicePixelRatio, small ? 1.25 : lowPower ? 1.35 : 1.65);
     canvas.width = Math.round(width * ratio);
@@ -501,7 +566,8 @@ export function mount(canvas) {
     lastParallax = undefined;
     if (fieldWidth && fieldHeight) [grid, particles] = makeField();
     paintStage();
-    if (width && height) visual.classList.add("is-ready");
+    paintField();
+    sync();
   }
   const sizeObserver = new ResizeObserver(() => {
     if (failed) return;
@@ -513,23 +579,28 @@ export function mount(canvas) {
   });
   sizeObserver.observe(visual);
   sizeObserver.observe(backdrop);
-  new IntersectionObserver(entries => {
-    visible = entries[0].isIntersecting;
+  const intersection = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.target === visual) visible = entry.intersectionRatio >= .015;
+      else fieldVisible = entry.isIntersecting;
+    }
     sync();
-  }).observe(hero);
+  }, { threshold: [0, .015] });
+  intersection.observe(visual);
+  intersection.observe(stage);
   function updatePointer(event) {
     if (!rect || !motionEnabled() || event.pointerType === "touch" || !hoverPointer.matches) return;
-    const x = clamp(event.clientX - rect.left, 0, rect.width);
-    const y = clamp(event.clientY - rect.top, 0, rect.height);
+    const x = event.clientX;
+    const y = event.clientY;
     if (pointer.strength < .025) { pointer.x = x; pointer.y = y; }
     pointer.goalX = x;
     pointer.goalY = y;
     pointer.inside = true;
   }
-  hero.addEventListener("pointermove", event => {
-    updatePointer(event);
+  window.addEventListener("pointermove", updatePointer, { passive: true });
+  window.addEventListener("pointerout", event => {
+    if (!event.relatedTarget) pointer.inside = false;
   }, { passive: true });
-  hero.addEventListener("pointerleave", () => { pointer.inside = false; });
   handle.addEventListener("pointerdown", event => {
     if (!event.isPrimary || event.button !== 0 || drag.id !== null || !visible || !motionEnabled()) return;
     handle.setPointerCapture(event.pointerId);
@@ -546,6 +617,7 @@ export function mount(canvas) {
     if (event.pointerId !== drag.id) return;
     const dx = (event.clientX - drag.x) * .010;
     const dy = (event.clientY - drag.y) * .008;
+    if (dx === 0 && dy === 0) return;
     const dt = Math.max(.012, (event.timeStamp - drag.time) / 1000);
     drag.yaw = clamp(drag.yaw + dx, -2.55, 2.55);
     drag.pitch = clamp(drag.pitch + dy, -.83, .83);
@@ -558,24 +630,19 @@ export function mount(canvas) {
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     handle.addEventListener(type, event => {
       if (event.pointerId !== drag.id) return;
-      if (type !== "pointerup" || event.timeStamp - drag.time > 85) drag.vx = drag.vy = 0;
+      if (type === "pointerup") {
+        const releaseDamping = Math.exp(-13 * Math.max(0, (event.timeStamp - drag.time) / 1000));
+        drag.vx *= releaseDamping;
+        drag.vy *= releaseDamping;
+      } else {
+        drag.vx = drag.vy = 0;
+      }
       if (event.pointerType === "touch") pointer.inside = false;
       finishDrag();
     });
   }
   window.addEventListener("scroll", scheduleStage, { passive: true });
-  toggle.addEventListener("click", () => {
-    playback = motionEnabled() ? "pause" : "play";
-    try {
-      localStorage.setItem(playbackKey, playback);
-    } catch {
-      // Keep the explicit choice in memory for this page.
-    }
-    document.dispatchEvent(new CustomEvent("siits:playback", { detail: playback }));
-    scheduleStage();
-    sync();
-  });
-  reduced.addEventListener("change", () => {
+  document.addEventListener("siits:playback", () => {
     if (failed) return;
     pointer.inside = false;
     pointer.strength = 0;
@@ -587,10 +654,17 @@ export function mount(canvas) {
       reportFailure(error);
     }
   });
-  document.addEventListener("visibilitychange", sync);
+  document.addEventListener("visibilitychange", () => { sync(); scheduleStage(); });
+
+  // A failed asset request for a later scene must not strand the hero on its SVG.
+  import("./scene-models.mjs")
+    .then(({ mountModels }) => mountModels(projector, motionEnabled))
+    .catch(error => console.error("Could not initialize the SIITS focus and poster animations:", error));
 }
 
 // Used to render the static fallback from the same geometry.
 export function paintStill(ctx, width, height, colors) {
-  paintHeadset(ctx, model(36), colors, headsetProjector(width, height, .47, -.34), 1.8);
+  const geometry = model(36);
+  const project = projector(width, height, .47, -.34, Math.min(width / 3.8, height / 2.54) * 1.24);
+  paintHeadset(ctx, geometry, colors, fitHeadset(geometry, project, 7, width - 7, 7, height - 7), 1.8);
 }
