@@ -221,7 +221,8 @@ const mesh = document.getElementById("hero-mesh");
 if (mesh && "IntersectionObserver" in window && "ResizeObserver" in window) {
   motionToggle.hidden = false;
   updatePlayback();
-  import("./hero-mesh.mjs")
+  const revision = new URL(document.currentScript.src).search;
+  import("./hero-mesh.mjs" + revision)
     .then(module => module.mount(mesh, motionEnabled))
     .catch(error => console.error("Could not initialize the SIITS hero animation:", error));
 }

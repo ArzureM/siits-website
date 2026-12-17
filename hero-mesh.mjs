@@ -657,7 +657,7 @@ export function mount(canvas, motionEnabled) {
   document.addEventListener("visibilitychange", () => { sync(); scheduleStage(); });
 
   // A failed asset request for a later scene must not strand the hero on its SVG.
-  import("./scene-models.mjs")
+  import("./scene-models.mjs" + new URL(import.meta.url).search)
     .then(({ mountModels }) => mountModels(projector, motionEnabled))
     .catch(error => console.error("Could not initialize the SIITS focus and poster animations:", error));
 }
