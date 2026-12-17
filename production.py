@@ -8,6 +8,13 @@ from urllib.parse import urlsplit
 
 import server
 
+PUBLIC_ROUTES = {
+    '/healthz': 'GET',
+    '/api/availability': 'GET',
+    '/api/rsvps': 'POST',
+    '/api/proposals': 'POST',
+}
+
 
 class Request(server.Routes):
     def __init__(self, environ):
@@ -15,7 +22,6 @@ class Request(server.Routes):
         self.client_address = (environ.get('REMOTE_ADDR', ''), 0)
         self.rfile = environ['wsgi.input']
         headers = Message()
-        headers['Authorization'] = environ.get('HTTP_AUTHORIZATION', '')
         headers['Content-Type'] = environ.get('CONTENT_TYPE') or 'application/octet-stream'
         headers['Content-Length'] = environ.get('CONTENT_LENGTH') or '0'
         self.headers = headers
@@ -38,17 +44,17 @@ def application(environ, start_response):
     method = environ['REQUEST_METHOD']
     origin = environ.get('HTTP_ORIGIN')
     try:
-        if request.path != '/healthz' and not request.path.startswith('/api/'):
+        if request.path not in PUBLIC_ROUTES:
             request.result(404, error='Not found.')
-        elif method in ('POST', 'PATCH') and (
+        elif method != PUBLIC_ROUTES[request.path]:
+            request.result(405, error='Method not allowed.')
+        elif method == 'POST' and (
             (origin is not None and origin != os.environ.get('SIITS_SITE_ORIGIN'))
             or environ.get('HTTP_SEC_FETCH_SITE') == 'cross-site'
         ):
             request.result(403, error='Request origin is not allowed.')
-        elif method in ('GET', 'POST', 'PATCH'):
-            getattr(request, 'do_' + method)()
         else:
-            request.result(405, error='Method not allowed.')
+            getattr(request, 'do_' + method)()
     except Exception:
         logging.getLogger(__name__).error('API request failed.')
         request.result(503, error='The service could not complete the request.')

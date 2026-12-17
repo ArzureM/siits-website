@@ -16,7 +16,7 @@ if (process.env.CONTEXT === "production" && (!api || !site)) {
   throw new Error("Production Netlify builds require SIITS_API_ORIGIN and SIITS_SITE_ORIGIN");
 }
 const output = new URL("./dist/", import.meta.url);
-const assets = ["styles.css", "app.js", "hero-mesh.mjs", "hero-headset.svg", "logo.webp", "logo-light.png", "share.jpg"];
+const assets = ["styles.css", "app.js", "hero-mesh.mjs", "hero-headset.svg", "focus-visuals.svg", "logo.webp", "logo-light.png", "share.jpg"];
 const publicFiles = new Set([...assets, "index.html", "robots.txt", "sitemap.xml", "_redirects"]);
 await mkdir(output, { recursive: true });
 if ((await lstat(new URL("./dist", import.meta.url))).isSymbolicLink()) {
@@ -47,5 +47,6 @@ await writeFile(new URL("robots.txt", output), robots + (site ? "Sitemap: " + si
 await writeFile(new URL("sitemap.xml", output), '<?xml version="1.0" encoding="UTF-8"?>\n'
   + '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
   + (site ? "<url><loc>" + site + "/</loc></url>" : "") + "</urlset>\n");
-await writeFile(new URL("_redirects", output), api ? "/api/* " + api + "/api/:splat 200\n" : "");
+const routes = ["/api/availability", "/api/rsvps", "/api/proposals"];
+await writeFile(new URL("_redirects", output), api ? routes.map(path => `${path} ${api}${path} 200\n`).join("") : "");
 console.log("Built Netlify output in dist");

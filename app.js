@@ -1,10 +1,5 @@
 "use strict";
 const proposalDialog = document.getElementById("proposal-dialog");
-const adminDialog = document.getElementById("admin-dialog");
-
-function escapeHTML(value) {
-  return String(value ?? "").replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
-}
 function setMessage(form, message, error = false) {
   const output = form.querySelector(".form-message");
   output.classList.toggle("error", error);
@@ -59,207 +54,14 @@ function connectForm(id, collection) {
     }
   });
 }
-let organizerEntries = null;
-let adminSession = 0;
-const adminFilter = document.getElementById("admin-filter");
-const adminMessage = document.getElementById("admin-message");
-const reviewStatuses = ["Submitted", "Under Review", "Accepted", "Declined"];
+document.querySelector('[data-dialog="proposal"]').addEventListener("click", () => proposalDialog.showModal());
+proposalDialog.querySelectorAll(".close-button").forEach(button =>
+  button.addEventListener("click", () => proposalDialog.close()));
+proposalDialog.addEventListener("close", () => { document.body.style.overflow = ""; });
+proposalDialog.addEventListener("toggle", () => { document.body.style.overflow = proposalDialog.open ? "hidden" : ""; });
 
-function activeCollection() {
-  return document.querySelector('[data-admin-tab][aria-selected="true"]').dataset.adminTab;
-}
-
-function updateFilters() {
-  const options = activeCollection() === "proposals" ? reviewStatuses : ["Checked in", "Awaiting check-in"];
-  adminFilter.replaceChildren(new Option("All statuses", ""), ...options.map(value => new Option(value)));
-}
-
-function recordStatus(record, collection) {
-  return collection === "proposals" ? record.status : record.checkedIn ? "Checked in" : "Awaiting check-in";
-}
-
-function detail(label, value) {
-  return value ? `<p><strong>${label}</strong><br>${escapeHTML(value)}</p>` : "";
-}
-
-function renderRecords() {
-  if (!organizerEntries) return;
-  const collection = activeCollection();
-  const query = document.getElementById("admin-search").value.trim().toLowerCase();
-  const records = organizerEntries[collection].filter(record =>
-    (!adminFilter.value || recordStatus(record, collection) === adminFilter.value)
-    && Object.values(record).some(value => String(value).toLowerCase().includes(query)));
-  const checkedIn = organizerEntries.rsvps.filter(record => record.checkedIn).length;
-  const failed = Object.values(organizerEntries).flat().filter(record =>
-    [record.confirmationEmail, record.organizerEmail].some(status => status?.startsWith("Failed"))).length;
-  document.getElementById("admin-count").textContent =
-    `${organizerEntries.rsvps.length} RSVPs, ${checkedIn} checked in · ${organizerEntries.proposals.length} posters · ${failed} records with email failures · ${records.length} shown`;
-  const poster = collection === "proposals";
-  document.getElementById(`${collection}-panel`).innerHTML = records.length
-    ? `<div class="records-wrapper"><table class="records-table"><thead><tr><th scope="col">${poster ? "Title / presenters" : "Attendee"}</th><th scope="col">Contact</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
-       <tbody>${records.map(record => `<tr><td><strong>${escapeHTML(record.title || record.name)}</strong>${record.presenter ? `<br>${escapeHTML(record.presenter)}` : ""}</td>
-       <td>${escapeHTML(record.email)}<br>${escapeHTML(record.organization)}</td><td>${poster
-         ? `<select data-review="${record.id}" aria-label="Review status for ${escapeHTML(record.title)}">${reviewStatuses.map(status => `<option${status === record.status ? " selected" : ""}>${status}</option>`).join("")}</select>`
-         : `<button type="button" class="button button-secondary" data-checkin="${record.id}">${record.checkedIn ? "Undo check-in" : "Check in"}</button>`}</td>
-       <td><details><summary>View details</summary>
-       ${detail("Reference", record.reference)}${detail("Received", new Date(record.createdAt).toLocaleString())}
-       ${detail("Attendee type", record.attendeeType)}${detail("Topic", record.topic)}${detail("Abstract", record.abstract)}
-       ${detail("Access / equipment needs", record.needs)}
-       ${detail("Confirmation email", record.confirmationEmail)}${detail("Organizer notification", record.organizerEmail)}
-       ${poster ? record.hasPdf ? `<button type="button" class="button button-secondary" data-pdf="${record.id}">Download PDF</button>` : "<p>No PDF on file.</p>" : ""}
-       </details></td></tr>`).join("")}</tbody></table></div>`
-    : '<p class="empty-message">No matching submissions.</p>';
-}
-
-async function renderAdmin() {
-  const message = document.getElementById("admin-message");
-  const session = ++adminSession;
-  message.textContent = "Loading submissions…";
-  try {
-    if (location.protocol === "file:") {
-      throw new Error("Open http://localhost:8000 to use Organizer access.");
-    }
-    const response = await fetch("/api/entries", { headers: adminHeaders() }).catch(() => {
-      throw new Error("Cannot reach the submission server. Open http://localhost:8000.");
-    });
-    if (response.status === 401 || response.status === 429) {
-      const failure = await response.json().catch(() => ({}));
-      throw new Error(failure.error || "The server rejected the organizer key.");
-    }
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !Array.isArray(data?.rsvps) || !Array.isArray(data?.proposals)) {
-      throw new Error("This page cannot reach the organizer API. Open http://localhost:8000.");
-    }
-    if (!adminDialog.open || session !== adminSession) return;
-    organizerEntries = data;
-    document.getElementById("export-workbook").disabled = false;
-    document.getElementById("admin-tools").hidden = false;
-    renderRecords();
-    message.textContent = "Submissions loaded.";
-  } catch (error) {
-    if (!adminDialog.open || session !== adminSession) return;
-    document.getElementById("export-workbook").disabled = true;
-    organizerEntries = null;
-    document.getElementById("admin-tools").hidden = true;
-    message.textContent = error.message;
-    for (const collection of ["proposals", "rsvps"]) document.getElementById(`${collection}-panel`).textContent = "";
-  }
-}
-document.getElementById("admin-search").addEventListener("input", renderRecords);
-adminFilter.addEventListener("change", renderRecords);
-updateFilters();
-
-document.querySelectorAll("[data-dialog]").forEach(button => button.addEventListener("click", () => {
-  const dialog = button.dataset.dialog === "admin" ? adminDialog : proposalDialog;
-
-  dialog.showModal();
-}));
-document.querySelectorAll("dialog").forEach(dialog => {
-  dialog.querySelectorAll(".close-button").forEach(button => button.addEventListener("click", () => dialog.close()));
-  dialog.addEventListener("close", () => { document.body.style.overflow = ""; });
-  dialog.addEventListener("toggle", () => { document.body.style.overflow = dialog.open ? "hidden" : ""; });
-});
-const tabs = [...document.querySelectorAll("[data-admin-tab]")];
-function selectTab(selected) {
-  tabs.forEach(tab => {
-    const active = tab === selected;
-    tab.setAttribute("aria-selected", String(active));
-    tab.tabIndex = active ? 0 : -1;
-    document.getElementById(`${tab.dataset.adminTab}-panel`).hidden = !active;
-  });
-  updateFilters();
-  renderRecords();
-}
-tabs.forEach((tab, index) => {
-  tab.addEventListener("click", () => selectTab(tab));
-  tab.addEventListener("keydown", event => {
-    let next;
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") next = tabs[(index + 1) % tabs.length];
-    if (event.key === "Home") next = tabs[0];
-    if (event.key === "End") next = tabs[tabs.length - 1];
-    if (next) { event.preventDefault(); selectTab(next); next.focus(); }
-  });
-});
 connectForm("registration-form", "rsvps");
 connectForm("proposal-form", "proposals");
-
-function adminHeaders() {
-  return { Authorization: `Bearer ${document.getElementById("admin-key").value.trim()}` };
-}
-document.getElementById("admin-login").addEventListener("submit", event => {
-  event.preventDefault(); renderAdmin();
-});
-async function download(path, filename) {
-  const session = adminSession;
-  try {
-    const response = await fetch(path, { headers: adminHeaders() });
-    if (!response.ok) throw new Error("Download failed");
-    const blob = await response.blob();
-    if (!adminDialog.open || session !== adminSession) return;
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    adminMessage.textContent = "Download ready.";
-  } catch {
-    if (adminDialog.open && session === adminSession) adminMessage.textContent = "Could not download the file.";
-  }
-}
-
-async function updateRecord(collection, id, change, control) {
-  const session = adminSession;
-  control.disabled = true;
-  try {
-    const response = await fetch(`/api/entries/${collection}/${id}`, {
-      method: "PATCH",
-      headers: { ...adminHeaders(), "Content-Type": "application/json" },
-      body: JSON.stringify(change)
-    });
-    if (!response.ok) throw new Error("Update failed");
-    const record = await response.json();
-    if (!adminDialog.open || session !== adminSession) return;
-    const index = organizerEntries[collection].findIndex(item => item.id === id);
-    organizerEntries[collection][index] = record;
-    adminMessage.textContent = `${record.reference} updated.`;
-  } catch {
-    if (adminDialog.open && session === adminSession) adminMessage.textContent = "Could not update the submission.";
-  } finally {
-    if (adminDialog.open && session === adminSession) renderRecords();
-  }
-}
-
-document.getElementById("export-workbook").addEventListener("click", () =>
-  download("/api/export.xlsx", "SIITS-submissions.xlsx"));
-document.getElementById("export-csv").addEventListener("click", () => {
-  const collection = activeCollection();
-  download(`/api/export/${collection}.csv`, `SIITS-${collection}.csv`);
-});
-adminDialog.addEventListener("change", event => {
-  const id = Number(event.target.dataset.review);
-  if (id) updateRecord("proposals", id, { status: event.target.value }, event.target);
-});
-adminDialog.addEventListener("click", event => {
-  const { pdf, checkin } = event.target.dataset;
-  if (pdf) download(`/api/posters/${pdf}/pdf`, `SIITS-poster-${pdf}.pdf`);
-  if (checkin) {
-    const record = organizerEntries.rsvps.find(item => item.id === Number(checkin));
-    updateRecord("rsvps", record.id, { checkedIn: !record.checkedIn }, event.target);
-  }
-});
-adminDialog.addEventListener("close", () => {
-  adminSession++;
-  adminFilter.value = "";
-  organizerEntries = null;
-  document.getElementById("export-workbook").disabled = true;
-  document.getElementById("admin-tools").hidden = true;
-  document.getElementById("admin-search").value = "";
-  document.getElementById("admin-key").value = "";
-  document.getElementById("admin-message").textContent = "";
-  for (const name of ["proposals", "rsvps"]) document.getElementById(`${name}-panel`).textContent = "";
-});
-
 
 const proposalForm = document.getElementById("proposal-form");
 function updateProposalProgress() {
@@ -272,8 +74,8 @@ proposalForm.addEventListener("input", updateProposalProgress);
 proposalForm.addEventListener("reset", () => setTimeout(updateProposalProgress, 0));
 
 const mapLocations = {
-  venue: {query:"Watt Family Innovation Center, 405 South Palmetto Boulevard, Clemson, SC 29631", label:"Venue location", title:"Map of Watt Family Innovation Center at Clemson University"},
-  parking: {query:"West Library Parking Lot Clemson University", label:"West Library Parking Lot · metered option", title:"Map search for West Library Parking Lot at Clemson University"}
+  venue: {query:"Watt Family Innovation Center, 405 South Palmetto Boulevard, Clemson, SC 29631", label:"Venue Location", title:"Map of Watt Family Innovation Center at Clemson University"},
+  parking: {query:"West Library Parking Lot Clemson University", label:"West Library Parking Lot · Metered Option", title:"Map search for West Library Parking Lot at Clemson University"}
 };
 document.querySelectorAll("[data-map-location]").forEach(button => {
   button.addEventListener("click", () => {
@@ -353,7 +155,9 @@ if ("IntersectionObserver" in window) {
 function updateHeader() {
   const immersiveEnd = immersiveScenes.getBoundingClientRect().bottom;
   const headerBottom = header.getBoundingClientRect().bottom;
-  header.classList.toggle("scrolled", immersiveEnd <= headerBottom);
+  const lightSection = immersiveEnd <= headerBottom;
+  header.classList.toggle("scrolled", lightSection);
+  header.classList.toggle("in-immersive", !lightSection && scrollY >= headerBottom);
   const distance = document.documentElement.scrollHeight - window.innerHeight;
   header.style.setProperty("--reading", String(distance > 0 ? Math.min(1, scrollY / distance) : 0));
   if (!("IntersectionObserver" in window)) updateActiveSection();
@@ -402,7 +206,7 @@ async function refreshAvailability() {
   document.getElementById("poster-availability").textContent = availability.posters
     ? "Poster submissions are open." : "Poster submissions are closed.";
 }
-if (!document.body.hasAttribute("data-static-preview")) {
+if (!document.body.hasAttribute("data-static-preview") && new URL("./", document.baseURI).pathname === "/") {
   refreshAvailability().catch(() => {});
 }
 
@@ -450,15 +254,10 @@ for (const panel of document.querySelectorAll("[data-choices]")) {
       const active = option.dataset.choice === id;
       const note = document.getElementById(option.dataset.choice);
       option.setAttribute("aria-pressed", String(active));
-      if (network) note.setAttribute("aria-hidden", String(!active));
-      else note.hidden = !active;
+      note.setAttribute("aria-hidden", String(!active));
       note.classList.toggle("is-current", active);
     }
-    figures.forEach(shape => {
-      const active = shape.dataset.figure === id;
-      shape.style.display = active ? "" : "none";
-      shape.classList.toggle("is-current", active);
-    });
+    figures.forEach(shape => shape.classList.toggle("is-current", shape.dataset.figure === id));
     if (controls) {
       controls.querySelector(".focus-index").textContent =
         String(activeIndex + 1).padStart(2, "0") + " / " + String(options.length).padStart(2, "0");
@@ -507,7 +306,6 @@ for (const panel of document.querySelectorAll("[data-choices]")) {
       if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.5) select(activeIndex + (dx < 0 ? 1 : -1));
     }, {passive:true});
     figure.addEventListener("touchcancel", () => { touch = null; });
-    figure.hidden = false;
     controls.hidden = false;
   }
   const svg = network?.querySelector("svg");
@@ -738,91 +536,187 @@ if ("IntersectionObserver" in window && "ResizeObserver" in window) {
 
 function enablePortraitGallery(gallery) {
   const track = gallery.querySelector(".portrait-track");
+  const profiles = Array.from(track.children);
   const controls = gallery.querySelector(".portrait-controls");
-  const previous = controls.querySelector("[data-prev]");
-  const next = controls.querySelector("[data-next]");
+  const playback = controls.querySelector("[data-portrait-playback]");
   const progress = gallery.querySelector(".portrait-progress");
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  let paused = false;
-  try { paused = localStorage.getItem("siits.hero.playback") === "pause"; }
+  const speed = 30;
+  let sitePaused = false;
+  let paused = false, visible = false;
+  let count = 0, step = 0, width = 0, cardWidth = 0;
+  let first = 0, offset = 0;
+  let frame, previousTime, slide, drag;
+  try { sitePaused = localStorage.getItem("siits.hero.playback") === "pause"; }
   catch { /* Follow the browser motion setting when storage is blocked. */ }
-  gallery.classList.toggle("motion-paused", paused);
-  document.addEventListener("siits:playback", event => {
-    paused = event.detail === "pause";
-    gallery.classList.toggle("motion-paused", paused);
-  });
 
-  const limit = () => Math.max(0, track.scrollWidth - track.clientWidth);
-  function update() {
-    const max = limit();
-    previous.disabled = track.scrollLeft <= 2;
-    next.disabled = track.scrollLeft >= max - 2;
-    controls.hidden = progress.hidden = max <= 2;
-    progress.value = max ? Math.max(0, Math.min(1, track.scrollLeft / max)) : 0;
+  const wrapIndex = index => (index + profiles.length) % profiles.length;
+  const canMove = () => profiles.length > count && step > 0;
+  const motionAllowed = () => !motion.matches && !sitePaused;
+  const canAutoplay = () => !paused && !gallery.contains(document.activeElement);
+
+  function move(distance) {
+    const focused = document.activeElement;
+    offset += distance;
+    // The list always has a spare real card. Move a card to the opposite
+    // end once it clears the viewport and carry over the exact remainder.
+    while (offset >= step) {
+      track.append(track.firstElementChild);
+      first = wrapIndex(first + 1);
+      offset -= step;
+    }
+    while (offset < 0) {
+      track.prepend(track.lastElementChild);
+      first = wrapIndex(first - 1);
+      offset += step;
+    }
+    track.style.setProperty("--portrait-offset", -offset + "px");
+    const position = first + 1;
+    if (progress.value !== position) progress.value = position;
+
+    for (const [index, profile] of profiles.entries()) {
+      const left = wrapIndex(index - first) * step - offset;
+      const hidden = left + cardWidth <= 0 || left >= width;
+      if (profile.inert !== hidden) profile.inert = hidden;
+    }
+    if (focused !== track && track.contains(focused)) {
+      if (focused.closest("[inert]")) track.focus({ preventScroll: true });
+      else if (document.activeElement !== focused) focused.focus({ preventScroll: true });
+    }
   }
-  function stops() {
-    const first = track.firstElementChild?.offsetLeft || 0;
-    const max = limit();
-    return [...new Set([0, ...Array.from(track.children, item => Math.min(max, item.offsetLeft - first)), max])];
+
+  function syncFrame() {
+    const active = canMove() && visible && !document.hidden && motionAllowed() && !drag && (slide || canAutoplay());
+    if (!active) {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = previousTime = undefined;
+    } else if (frame === undefined) {
+      frame = requestAnimationFrame(tick);
+    }
   }
-  function scrollTo(left) {
-    track.scrollTo({ left, behavior: motion.matches || paused ? "instant" : "smooth" });
+
+  function tick(now) {
+    frame = undefined;
+    const elapsed = previousTime === undefined ? 0 : Math.max(0, Math.min(50, now - previousTime));
+    previousTime = now;
+    if (slide) {
+      slide.time = Math.min(420, slide.time + elapsed);
+      const distance = slide.distance * (1 - (1 - slide.time / 420) ** 3);
+      move(distance - slide.moved);
+      slide.moved = distance;
+      if (slide.time === 420) slide = undefined;
+    } else {
+      move(speed * elapsed / 1000);
+    }
+    syncFrame();
   }
+
   function advance(direction) {
-    const position = track.scrollLeft;
-    const points = stops();
-    if (direction < 0) points.reverse();
-    const target = points.find(point => (point - position) * direction > 2);
-    if (target !== undefined) scrollTo(target);
+    if (!canMove() || drag || slide) return;
+    if (motionAllowed()) slide = { time: 0, moved: 0, distance: direction * step };
+    else move(direction * step);
+    syncFrame();
   }
-  previous.addEventListener("click", () => advance(-1));
-  next.addEventListener("click", () => advance(1));
+
+  function syncPlayback() {
+    playback.disabled = motion.matches || sitePaused;
+    const label = paused ? "Play Carousel" : "Pause Carousel";
+    playback.setAttribute("aria-label", label);
+    playback.title = label;
+    playback.firstElementChild.textContent = paused ? "▶" : "Ⅱ";
+    gallery.classList.toggle("motion-paused", !motionAllowed());
+    if (!motionAllowed()) slide = undefined;
+    syncFrame();
+  }
+
+  function layout() {
+    const slots = Number(getComputedStyle(track).getPropertyValue("--portrait-count"));
+    const viewport = track.getBoundingClientRect().width;
+    const card = track.firstElementChild?.getBoundingClientRect();
+    const adjacent = track.children[1]?.getBoundingClientRect();
+    const stride = adjacent ? adjacent.left - card.left : 0;
+    if (slots === count && viewport === width && stride === step) return;
+    slide = undefined;
+    offset = step ? offset * stride / step : 0;
+    count = slots;
+    width = viewport;
+    step = stride;
+    cardWidth = card?.width || 0;
+    const looping = canMove();
+    gallery.classList.toggle("is-looping", looping);
+    controls.hidden = progress.hidden = !looping;
+    if (looping) move(0);
+    else {
+      track.append(...profiles);
+      profiles.forEach(profile => { profile.inert = false; });
+      track.style.removeProperty("--portrait-offset");
+      first = offset = 0;
+    }
+    syncFrame();
+  }
+
+  controls.querySelector("[data-prev]").addEventListener("click", () => advance(-1));
+  controls.querySelector("[data-next]").addEventListener("click", () => advance(1));
+  playback.addEventListener("click", () => { paused = !paused; syncPlayback(); });
   track.addEventListener("keydown", event => {
-    if (event.target !== track) return;
+    if (event.target !== track || !canMove() || drag) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       advance(event.key === "ArrowLeft" ? -1 : 1);
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      scrollTo(event.key === "Home" ? 0 : limit());
+      slide = undefined;
+      first = event.key === "Home" ? 0 : profiles.length - 1;
+      track.append(...profiles.slice(first), ...profiles.slice(0, first));
+      offset = 0;
+      move(0);
+      syncFrame();
     }
   });
 
-  let drag;
   track.addEventListener("pointerdown", event => {
-    if (event.pointerType !== "mouse" || event.button !== 0 || !limit()
-      || event.target.closest("a, button, summary, input")) return;
-    drag = { id: event.pointerId, x: event.clientX, left: track.scrollLeft, active: false };
+    if (!canMove() || drag || !event.isPrimary || event.button !== 0
+      || event.target.closest("a, button, summary, input, select, textarea")) return;
+    if (event.pointerType === "mouse") event.preventDefault();
+    slide = undefined;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
+    track.setPointerCapture(event.pointerId);
+    syncFrame();
   });
   track.addEventListener("pointermove", event => {
-    if (!drag || drag.id !== event.pointerId) return;
-    if (!(event.buttons & 1)) { drag = undefined; return; }
-    const distance = event.clientX - drag.x;
-    if (!drag.active && Math.abs(distance) < 7) return;
-    if (!drag.active) {
-      drag.active = true;
-      track.setPointerCapture(event.pointerId);
-      track.classList.add("is-dragging");
-    }
-    track.scrollLeft = drag.left - distance;
+    if (drag?.id !== event.pointerId) return;
+    const distance = drag.x - event.clientX;
+    if (!drag.active && (Math.abs(distance) < 8 || Math.abs(distance) < Math.abs(drag.y - event.clientY))) return;
+    drag.active = true;
+    drag.x = event.clientX;
+    track.classList.add("is-dragging");
+    move(distance);
   });
   function endDrag(event) {
-    if (!drag || drag.id !== event.pointerId) return;
-    const active = drag.active;
+    if (drag?.id !== event.pointerId) return;
     drag = undefined;
-    if (!active) return;
-    const position = track.scrollLeft;
-    const destination = stops().reduce((best, point) =>
-      Math.abs(point - position) < Math.abs(best - position) ? point : best, 0);
     track.classList.remove("is-dragging");
-    scrollTo(destination);
+    syncFrame();
   }
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) track.addEventListener(type, endDrag);
-  track.addEventListener("pointerleave", () => { if (drag && !drag.active) drag = undefined; });
-  track.addEventListener("scroll", update, { passive: true });
-  if ("ResizeObserver" in window) new ResizeObserver(update).observe(track);
-  else window.addEventListener("resize", update);
-  gallery.classList.add("is-ready");
-  update();
+  gallery.addEventListener("focusin", syncFrame);
+  gallery.addEventListener("focusout", () => queueMicrotask(syncFrame));
+  motion.addEventListener("change", syncPlayback);
+  document.addEventListener("visibilitychange", syncFrame);
+  document.addEventListener("siits:playback", event => {
+    sitePaused = event.detail === "pause";
+    syncPlayback();
+  });
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      syncFrame();
+    }).observe(track);
+  }
+  if ("ResizeObserver" in window) new ResizeObserver(layout).observe(track);
+  else window.addEventListener("resize", layout);
+  progress.max = Math.max(1, profiles.length);
+  layout();
+  syncPlayback();
 }
 document.querySelectorAll("[data-portrait-gallery]").forEach(enablePortraitGallery);

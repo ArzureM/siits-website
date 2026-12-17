@@ -8,8 +8,10 @@ function model(detail) {
   const outline = (width, height, depth, curve = .14, offset = 0) =>
     Array.from({ length: detail }, (_, i) => {
       const angle = i * TAU / detail;
-      const x = width * signedPower(Math.cos(angle), .80);
-      const y = height * signedPower(Math.sin(angle), .74);
+      const x = width * signedPower(Math.cos(angle), .83);
+      const sine = Math.sin(angle);
+      const taper = sine > 0 ? 1 - .25 * Math.abs(Math.cos(angle)) : 1;
+      const y = height * signedPower(sine, .82) * taper;
       const nose = y > 0 ? offset * Math.exp(-((x / .39) ** 2)) : 0;
       return [x, y - nose, depth - curve * (x / width) ** 2];
     });
@@ -24,31 +26,38 @@ function model(detail) {
       });
     });
   }
-  function cap(ring, center, color, opacity) {
-    ring.forEach((point, i) => faces.push({
-      points: [center, point, ring[(i + 1) % ring.length]], color, opacity
-    }));
+  // The lower corners taper towards the bridge. Separate rings give the
+  // wraparound glass, chassis, and facial gasket visibly different depths.
+  const glass = outline(1.32, .56, .89, .46, .13);
+  const rim = outline(1.39, .61, .78, .43, .15);
+  const shell = outline(1.38, .58, .55, .36, .19);
+  const gasket = outline(1.18, .51, .12, .16, .27);
+  loft([glass, rim, shell], 0, .26, .93);
+  loft([shell, outline(1.29, .56, .31, .25, .23), gasket], 1, .24, .62);
+  loft([gasket, outline(1.15, .50, -.07, .10, .28),
+    outline(1.06, .42, -.13, .06, .25)], 2, .26, .57);
+
+  // Two pairs of outward-facing cameras and a small central optical array.
+  const sensors = [];
+  for (const side of [-1, 1]) {
+    sensors.push(camera(side * 1.03, .055, .129, .097, 2));
+    sensors.push(camera(side * .76, .33, .088, .065, 1));
+    sensors.push(camera(side * .24, .32, .032, .026, 0));
+  }
+  sensors.push(camera(0, .30, .043, .028, 0));
+  function camera(x, y, rx, ry, kind) {
+    const z = .935 - .46 * (x / 1.32) ** 2;
+    const lean = -.64 * x;
+    const ring = (scale, depth) => Array.from({ length: 16 }, (_, i) => {
+      const angle = i * TAU / 16;
+      const u = rx * signedPower(Math.cos(angle), .8) * scale;
+      return [x + u, y + ry * Math.sin(angle) * scale, z + u * lean + depth];
+    });
+    return { housing: ring(1, 0), bevel: ring(.71, .024), lens: ring(.43, .031),
+      glint: ring(.13, .038).map(([u,v,w]) => [u - rx * .13, v - ry * .19, w]), kind };
   }
 
-  // Bowed glass wraps into a thin alloy rim and a separate facial gasket.
-  const glass = outline(1.55, .51, .80, .48, .16);
-  const rim = outline(1.61, .55, .72, .46, .17);
-  loft([glass, rim, outline(1.58, .53, .54, .39, .18)], 0, .29, .88);
-  loft([outline(1.58, .53, .54, .39, .18), outline(1.47, .51, .28, .29, .23),
-    outline(1.34, .47, .14, .20, .27)], 1, .22, .40);
-  loft([outline(1.34, .47, .14, .20, .27), outline(1.30, .46, -.06, .12, .30),
-    outline(1.19, .40, -.10, .08, .27)], 2, .24, .56);
-  cap(glass, [0, -.035, .91], 1, .10);
-
-  // Narrow tracking windows follow the lower edge of the glass.
-  const sensors = [-1.08, -.70, .70, 1.08].map(x => {
-    const z = .81 - .48 * (x / 1.55) ** 2;
-    const y = .30 + .045 * Math.abs(x);
-    return [[x - .05, y, z], [x + .034, y, z], [x + .06, y + .024, z],
-      [x + .04, y + .049, z], [x - .05, y + .049, z], [x - .068, y + .026, z]];
-  });
-
-  // The headband is a continuous swept ribbon with a rear adjustment pad.
+  // The headband is a continuous swept ribbon.
   function ribbon(centers, width, thickness, color, opacity) {
     const rings = centers.map(([x, y, z], i) => {
       const before = centers[Math.max(0, i - 1)];
@@ -66,29 +75,36 @@ function model(detail) {
   }
   const band = Array.from({ length: detail }, (_, i) => {
     const t = i / (detail - 1) * Math.PI;
-    return [1.46 * Math.cos(t), -.14 - .18 * Math.sin(t), .31 - 2.11 * Math.sin(t)];
+    return [1.25 * Math.cos(t), -.17 - .27 * Math.sin(t), .30 - 2.07 * Math.sin(t)];
   });
   ribbon(band, .105, .053, 2, .29);
-  ribbon(band.slice(Math.floor(detail * .36), Math.ceil(detail * .64)).map(([x,y,z]) => [x,y,z-.035]),
-    .20, .08, 1, .22);
   for (const side of [-1, 1]) {
-    ribbon([[side * 1.53, -.14, .57], [side * 1.64, -.15, .29],
-      [side * 1.54, -.17, -.17], [side * 1.45, -.19, -.64]], .18, .073, 1, .20);
+    ribbon([[side * 1.33, -.14, .51], [side * 1.41, -.15, .27],
+      [side * 1.35, -.17, -.17], [side * 1.22, -.19, -.60]], .18, .073, 1, .25);
+    for (let i = 0; i < 4; i++) {
+      const z = .08 - .055 * i;
+      lines.push({ points: [[side * 1.421, -.11, z], [side * 1.416, -.037, z - .014]],
+        color: 0, opacity: .52 });
+    }
   }
   return { faces, lines, visor: glass, sensors };
 }
 
-function projector(width, height, yaw, pitch, drift = 0, offsetX = 0) {
+export function projector(width, height, yaw, pitch, scale, centerX = width / 2, centerY = height / 2) {
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const scale = Math.min(width / 5.25, height / 3.3);
   return ([x, y, z]) => {
     const horizontal = x * cy + z * sy;
     const depth = z * cy - x * sy;
     const vertical = y * cp - depth * sp;
     const cameraDepth = y * sp + depth * cp;
     const perspective = 7 / (7 - cameraDepth);
-    return [width * .55 + offsetX + horizontal * scale * perspective, height * .49 + vertical * scale * perspective + drift, cameraDepth];
+    return [centerX + horizontal * scale * perspective, centerY + vertical * scale * perspective, cameraDepth];
   };
+}
+
+function headsetProjector(width, height, yaw, pitch, drift = 0, offset = 0, zoom = 1) {
+  return projector(width, height, yaw, pitch, Math.min(width / 3.8, height / 2.54) * zoom,
+    width * .51 + offset, height * .49 + drift);
 }
 
 function paintHeadset(ctx, geometry, colors, project, age, lamp = null, front = 1) {
@@ -120,48 +136,66 @@ function paintHeadset(ctx, geometry, colors, project, age, lamp = null, front = 
     ctx.globalAlpha = face.opacity * surface * clamp(.77 + face.depth * .20 + illumination(face.points), .32, 1.2);
     ctx.fill();
   }
+  for (const line of geometry.lines) {
+    const points = line.points.map(vertex);
+    path(points);
+    ctx.strokeStyle = colors[line.color];
+    ctx.lineWidth = line.opacity > .7 ? 1.3 : .78;
+    const depth = points.reduce((sum, point) => sum + point[2], 0) / points.length;
+    ctx.globalAlpha = line.opacity * outline * clamp(.78 + depth * .19 + illumination(points), .45, 1.4);
+    ctx.stroke();
+  }
   if (front > 0) {
     const glass = geometry.visor.map(vertex);
     const top = Math.min(...glass.map(point => point[1]));
     const bottom = Math.max(...glass.map(point => point[1]));
     const sheen = ctx.createLinearGradient(0, top, 0, bottom || top + 1);
     sheen.addColorStop(0, colors[1]);
-    sheen.addColorStop(.21, "#303455");
-    sheen.addColorStop(.56, "#0a162d");
-    sheen.addColorStop(.88, "#1c2649");
+    sheen.addColorStop(.12, "#354b72");
+    sheen.addColorStop(.42, "#13233f");
+    sheen.addColorStop(.78, "#09192f");
+    sheen.addColorStop(.94, "#25385a");
     sheen.addColorStop(1, colors[2]);
     path(glass);
     ctx.closePath();
     ctx.fillStyle = sheen;
-    ctx.globalAlpha = surface * front * .91;
+    ctx.globalAlpha = surface * front * .98;
     ctx.fill();
     ctx.strokeStyle = colors[0];
     ctx.globalAlpha = outline * front * .78;
     ctx.lineWidth = 1.25;
     ctx.stroke();
-    for (const sensor of geometry.sensors) {
-      path(sensor.map(vertex));
-      ctx.closePath();
-      ctx.fillStyle = "#081426";
-      ctx.globalAlpha = surface * front;
-      ctx.fill();
-      ctx.strokeStyle = colors[1];
-      ctx.globalAlpha = surface * front * .66;
-      ctx.lineWidth = .85;
-      ctx.stroke();
-    }
-  }
-  for (const line of geometry.lines) {
-    const points = line.points.map(vertex);
-    path(points);
-    ctx.strokeStyle = colors[line.color];
-    ctx.lineWidth = line.opacity > .7 ? 1.3 : .72;
-    const depth = points.reduce((sum, point) => sum + point[2], 0) / points.length;
-    ctx.globalAlpha = line.opacity * outline * clamp(.78 + depth * .19 + illumination(points), .45, 1.4);
+    ctx.save();
+    ctx.clip();
+    const count = glass.length;
+    path(glass.slice(Math.floor(count * .59), Math.ceil(count * .95))
+      .map(([x, y]) => [x, y + Math.min(9, (bottom - top) * .045)]));
+    ctx.globalAlpha = outline * front * .37;
+    ctx.strokeStyle = colors[0];
+    ctx.lineWidth = .85;
     ctx.stroke();
+    for (const { housing, bevel, lens, glint, kind } of geometry.sensors) {
+      for (const [ring, fill, stroke] of [
+        [housing, "#0a172b", colors[1]], [bevel, "#192b49", colors[2]],
+        [lens, kind ? "#0b1d37" : "#3c7699", colors[0]], [glint, colors[0], null]
+      ]) {
+        path(ring.map(vertex));
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.globalAlpha = surface * front;
+        ctx.fill();
+        if (stroke) {
+          ctx.strokeStyle = stroke;
+          ctx.globalAlpha *= .64;
+          ctx.lineWidth = .83;
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
   }
   const scan = age < 1.8 ? clamp((age - .95) / .8, 0, 1) : (age - 1.8) % 9 / 1.25;
-  if (scan > 0 && scan < 1) {
+  if (scan > 0 && scan < 1 && front > 0) {
     ctx.save();
     const points = geometry.visor.map(vertex);
     path(points);
@@ -174,7 +208,7 @@ function paintHeadset(ctx, geometry, colors, project, age, lamp = null, front = 
     gradient.addColorStop(0, 'transparent');
     gradient.addColorStop(.52, colors[0]);
     gradient.addColorStop(1, 'transparent');
-    ctx.globalAlpha = .15 * Math.sin(scan * Math.PI);
+    ctx.globalAlpha = front * .15 * Math.sin(scan * Math.PI);
     ctx.fillStyle = gradient;
     ctx.fillRect(x-19, 0, 38, Math.max(...points.map(point => point[1])));
     ctx.restore();
@@ -192,6 +226,7 @@ export function mount(canvas) {
   const navigation = document.querySelector(".site-header");
   const movingText = [...scenes.querySelectorAll(".hero-kicker, .hero-copy h1, .hero-intro, .editorial > div, .choice-notes, .focus-header h2")];
   const backdrop = scenes.querySelector(".hero-atmosphere");
+  const stage = backdrop.parentElement;
   const ctx = canvas.getContext("2d");
   const ambient = backdrop.getContext("2d");
   if (!ctx || !ambient) throw new Error("Hero canvas 2D context is unavailable.");
@@ -200,19 +235,21 @@ export function mount(canvas) {
   const toggle = hero.querySelector(".motion-toggle");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const lowPower = (navigator.hardwareConcurrency || 4) <= 4;
+  const hoverPointer = matchMedia("(hover: hover) and (pointer: fine)");
   const pointer = { x: 0, y: 0, goalX: 0, goalY: 0, strength: 0, inside: false };
   const pulse = { time: -10 };
   const lamp = { x: 0, y: 0, strength: 0, pulse: 0 };
   const drag = { id: null, x: 0, y: 0, yaw: 0, pitch: 0, vx: 0, vy: 0, time: 0, release: -10 };
   let width, height, fieldWidth, fieldHeight, frame, previous, geometry, rect, canvasRect;
   let small, scrollFrame, first = 0, second = 0;
-  let field, handoff = false;
+  const overscan = 28;
+  let grid, particles, lastParallax, depth = 0, handoff = false;
   const copyLayers = [
     ["heading", .00, .44, .55],
     ["description", .06, .49, .46],
     ["support", .12, .53, .36]
   ];
-  let visible = false, age = 0, tiltX = 0, tiltY = 0;
+  let visible = false, age = 1.45, tiltX = 0, tiltY = 0;
 
   const playbackKey = "siits.hero.playback";
   let playback = null;
@@ -232,6 +269,8 @@ export function mount(canvas) {
     visual.classList.remove("is-ready");
     canvas.style.removeProperty("opacity");
     backdrop.hidden = true;
+    stage.style.removeProperty("--light-x");
+    stage.style.removeProperty("--light-y");
     scenes.removeAttribute("style");
     scenes.classList.remove("is-transferring");
     scenes.dispatchEvent(new Event("siits:handoff", { bubbles: true }));
@@ -241,35 +280,55 @@ export function mount(canvas) {
     console.error("SIITS hero renderer failed:", error);
   }
 
+  function fieldLayer() {
+    const layer = document.createElement("canvas");
+    layer.width = Math.ceil(fieldWidth + overscan * 2);
+    layer.height = Math.ceil(fieldHeight + overscan * 2);
+    const context = layer.getContext("2d");
+    context.translate(overscan, overscan);
+    return [layer, context];
+  }
   function makeField() {
-    const surface = document.createElement("canvas");
-    surface.width = backdrop.width;
-    surface.height = backdrop.height;
-    const ground = surface.getContext("2d");
-    ground.scale(surface.width / fieldWidth, surface.height / fieldHeight);
+    const [groundSurface, ground] = fieldLayer();
+    const [particleSurface, dust] = fieldLayer();
     const horizon = fieldHeight * .48;
     const center = fieldWidth * .68;
     ground.strokeStyle = colors[1];
-    ground.globalAlpha = .16;
+    ground.globalAlpha = .18;
     ground.beginPath();
     for (let i = -12; i <= 12; i++) {
       ground.moveTo(center + i * 8, horizon);
-      ground.lineTo(center + i * fieldWidth * .13, fieldHeight);
+      ground.lineTo(center + i * fieldWidth * .13, fieldHeight + overscan);
     }
     for (let i = 1; i <= 11; i++) {
       const y = horizon + (fieldHeight - horizon) * (i / 11) ** 2;
-      ground.moveTo(0, y);
-      ground.lineTo(fieldWidth, y);
+      ground.moveTo(-overscan, y);
+      ground.lineTo(fieldWidth + overscan, y);
     }
     ground.stroke();
     for (let i = 1; i <= (small ? 62 : 145); i++) {
-      ground.fillStyle = colors[i % colors.length];
-      ground.globalAlpha = .18 + (i % 7) * .05;
-      ground.beginPath();
-      ground.arc(i * .618034 % 1 * fieldWidth, i * .754878 % 1 * fieldHeight, .6 + (i % 4) * .25, 0, TAU);
-      ground.fill();
+      dust.fillStyle = colors[i % colors.length];
+      dust.globalAlpha = .16 + (i % 7) * .045;
+      dust.beginPath();
+      dust.arc(i * .618034 % 1 * fieldWidth, i * .754878 % 1 * fieldHeight, .55 + (i % 4) * .24, 0, TAU);
+      dust.fill();
     }
-    return surface;
+    return [groundSurface, particleSurface];
+  }
+
+  function paintField() {
+    if (!grid) return;
+    const x = motionEnabled() ? tiltX : 0;
+    const y = motionEnabled() ? tiltY : 0;
+    const position = [x * 5, y * 4 - depth * 5, x * 17, y * 12 - depth * 16, x * 28, y * 21 - depth * 12];
+    if (lastParallax && position.every((value, i) => Math.abs(value - lastParallax[i]) < .2)) return;
+    lastParallax = position;
+    const [gridX, gridY, dustX, dustY, lightX, lightY] = position;
+    ambient.clearRect(0, 0, fieldWidth, fieldHeight);
+    ambient.drawImage(grid, gridX - overscan, gridY - overscan);
+    ambient.drawImage(particles, dustX - overscan, dustY - overscan);
+    stage.style.setProperty("--light-x", lightX.toFixed(2) + "px");
+    stage.style.setProperty("--light-y", lightY.toFixed(2) + "px");
   }
 
   const smoothstep = value => {
@@ -281,12 +340,9 @@ export function mount(canvas) {
     const start = Math.min(fieldHeight * .94, top + scrollY);
     return clamp((start - top) / (fieldHeight * .72), 0, 1);
   }
-  function projectHeadset(yaw, pitch, float = 0, offset = 0) {
-    return projector(width, height, yaw, pitch, float - first * height * .11, offset - first * width * .13);
-  }
   function paintStage() {
     scrollFrame = undefined;
-    if (!field || failed) return;
+    if (!grid || failed) return;
     try {
       updateStage();
     } catch (error) {
@@ -315,6 +371,7 @@ export function mount(canvas) {
     const fromAbout = enabled ? stageProgress(focus) : 0;
     first = smoothstep(fromHero);
     second = smoothstep(fromAbout);
+    depth = enabled ? clamp(-rect.top / fieldHeight, 0, 1) : 0;
     const transferring = (fromHero > 0 && fromHero < 1) || (fromAbout > 0 && fromAbout < 1);
     if (transferring !== handoff) {
       handoff = transferring;
@@ -333,12 +390,12 @@ export function mount(canvas) {
       "focus-alpha": 1 - Math.sin(second * Math.PI) * .32
     })) scenes.style.setProperty("--" + name, value);
     // Keep moving copy out of the translucent sticky navigation during a handoff.
-    const navEdge = enabled ? navigation?.getBoundingClientRect().bottom || 0 : 0;
+    const navEdge = enabled || reduced.matches ? navigation?.getBoundingClientRect().bottom || 0 : 0;
     const cutoffs = movingText.map(layer => navEdge ? Math.max(0, navEdge - layer.getBoundingClientRect().top) : 0);
     movingText.forEach((layer, i) => layer.style.setProperty("--nav-cutoff", cutoffs[i] ? cutoffs[i] + 2 + "px" : "0px"));
     canvasRect = canvas.getBoundingClientRect();
-    ambient.clearRect(0, 0, fieldWidth, fieldHeight);
-    ambient.drawImage(field, 0, 0, fieldWidth, fieldHeight);
+    canvas.style.opacity = String(1 - smoothstep(first * 1.17));
+    paintField();
     draw();
   }
   function scheduleStage() {
@@ -348,19 +405,21 @@ export function mount(canvas) {
   function draw() {
     if (!width || !height || !fieldWidth || !fieldHeight) return;
     const still = !motionEnabled();
-    const t = still || handoff ? 9 : age;
-    const interactive = !still && !handoff;
-    const yaw = .63 + first * 1.18 + (interactive ? Math.sin(t * .53) * .13 + tiltX * .52 + drag.yaw : 0);
-    const pitch = -.25 + first * .44 + (interactive ? tiltY * .31 + drag.pitch : 0);
+    const t = still ? 1.8 : age;
+    const influence = still ? 0 : 1 - smoothstep(first * 4);
+    const yaw = .47 + first * .94 + (Math.sin(t * .53) * .085 + tiltX * .31 + drag.yaw) * influence;
+    const pitch = -.34 + first * .31 + (tiltY * .20 + drag.pitch) * influence;
     ctx.clearRect(0, 0, width, height);
-    canvas.style.opacity = String(1 - smoothstep(first * 1.17));
-    const float = !interactive ? 0 : Math.sin(t * 1.13) * 6 + tiltY * 13;
+    if (first >= 1) return;
+    const float = (Math.sin(t * 1.13) * 4 + tiltY * 21) * influence;
     lamp.x = pointer.x + rect.left - canvasRect.left;
     lamp.y = pointer.y + rect.top - canvasRect.top;
-    lamp.strength = still ? 0 : pointer.strength * .43;
-    lamp.pulse = still ? 0 : Math.max(0, 1 - (age - pulse.time) / .58) * .19;
-    paintHeadset(ctx, geometry, colors, projectHeadset(yaw, pitch, float, interactive ? tiltX * 19 : 0),
-      t, interactive ? lamp : null, clamp(Math.cos(yaw) * 1.5, 0, 1));
+    lamp.strength = pointer.strength * influence * .43;
+    lamp.pulse = Math.max(0, 1 - (age - pulse.time) / .58) * influence * .19;
+    const project = headsetProjector(width, height, yaw, pitch, float - first * height * .095 - depth * 18,
+      tiltX * 34 * influence - first * width * .11, 1 - depth * .10 - first * .12);
+    paintHeadset(ctx, geometry, colors, project,
+      t, influence ? lamp : null, clamp(Math.cos(yaw) * 1.5, 0, 1));
 
   }
   function tick(now) {
@@ -373,7 +432,8 @@ export function mount(canvas) {
     pointer.strength += ((pointer.inside ? 1 : 0) - pointer.strength) * smooth;
     const hover = drag.id === null && age - drag.release > 1.2 ? pointer.strength : 0;
     tiltX += (((pointer.x / fieldWidth) * 2 - 1) * hover - tiltX) * smooth;
-    tiltY += (((pointer.y / fieldHeight) * 2 - 1) * hover - tiltY) * smooth;
+    const unitY = clamp(((pointer.y + rect.top) / fieldHeight) * 2 - 1, -1, 1);
+    tiltY += (unitY * hover - tiltY) * smooth;
     if (drag.id === null) {
       const friction = Math.exp(-dt * 5);
       drag.yaw = clamp(drag.yaw + drag.vx * dt, -2.55, 2.55);
@@ -386,6 +446,7 @@ export function mount(canvas) {
       }
     }
     try {
+      paintField();
       if (!handoff && first < 1) draw();
       frame = requestAnimationFrame(tick);
     } catch (error) {
@@ -417,7 +478,7 @@ export function mount(canvas) {
     if (moving && frame === undefined) frame = requestAnimationFrame(tick);
     updateDrag();
     toggle.hidden = reduced.matches;
-    toggle.textContent = enabled ? "Pause animation" : "Play animation";
+    toggle.textContent = enabled ? "Pause Animation" : "Play Animation";
   }
   function trackHero() {
     rect = hero.getBoundingClientRect();
@@ -430,14 +491,15 @@ export function mount(canvas) {
     fieldWidth = backdrop.clientWidth;
     fieldHeight = backdrop.clientHeight;
     small = fieldWidth <= 650;
-    geometry = model(small || lowPower ? 24 : 40);
+    geometry = model(small || lowPower ? 24 : 36);
     const ratio = Math.min(devicePixelRatio, small ? 1.25 : lowPower ? 1.35 : 1.65);
-    for (const [element, context, w, h] of [[canvas,ctx,width,height],[backdrop,ambient,fieldWidth,fieldHeight]]) {
-      element.width = Math.round(w * ratio);
-      element.height = Math.round(h * ratio);
-      context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    }
-    if (fieldWidth && fieldHeight) field = makeField();
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    backdrop.width = fieldWidth;
+    backdrop.height = fieldHeight;
+    lastParallax = undefined;
+    if (fieldWidth && fieldHeight) [grid, particles] = makeField();
     paintStage();
     if (width && height) visual.classList.add("is-ready");
   }
@@ -456,7 +518,7 @@ export function mount(canvas) {
     sync();
   }).observe(hero);
   function updatePointer(event) {
-    if (!rect || !motionEnabled()) return;
+    if (!rect || !motionEnabled() || event.pointerType === "touch" || !hoverPointer.matches) return;
     const x = clamp(event.clientX - rect.left, 0, rect.width);
     const y = clamp(event.clientY - rect.top, 0, rect.height);
     if (pointer.strength < .025) { pointer.x = x; pointer.y = y; }
@@ -465,7 +527,7 @@ export function mount(canvas) {
     pointer.inside = true;
   }
   hero.addEventListener("pointermove", event => {
-    if (event.pointerType !== "touch" || event.pointerId === drag.id) updatePointer(event);
+    updatePointer(event);
   }, { passive: true });
   hero.addEventListener("pointerleave", () => { pointer.inside = false; });
   handle.addEventListener("pointerdown", event => {
@@ -530,5 +592,5 @@ export function mount(canvas) {
 
 // Used to render the static fallback from the same geometry.
 export function paintStill(ctx, width, height, colors) {
-  paintHeadset(ctx, model(40), colors, projector(width, height, .63, -.25), 9);
+  paintHeadset(ctx, model(36), colors, headsetProjector(width, height, .47, -.34), 1.8);
 }

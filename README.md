@@ -2,7 +2,7 @@
 
 Website for the Southeast Innovative and Immersive Technologies Summit (SIITS), a student-led conference taking place at Clemson University on March 27, 2027.
 
-The website provides conference information, event schedules, speaker profiles, registration, and research poster submissions. It also includes a dashboard for organizers to manage submissions.
+The website provides conference information, event schedules, speaker profiles, registration, and research poster submissions.
 
 ## Tech Stack
 
@@ -25,7 +25,7 @@ Open http://localhost:8000 in your browser.
 
 Windows users can also run `Start Conference.cmd`.
 
-Refer to `.env.example` for environment variables. Registration and poster submissions are closed by default. For local organizer access, set `SIITS_ADMIN_KEY` or use the temporary key provided in the terminal.
+Refer to `.env.example` for environment variables. Registration and poster submissions are closed by default. Authorized organizers can use the archive API on a loopback-bound local server with `SIITS_ADMIN_KEY`. Submission records and PDFs are stored in the private SQLite database.
 
 ## Project Structure
 
@@ -35,6 +35,7 @@ Refer to `.env.example` for environment variables. Registration and poster submi
 | `styles.css` | Styling and responsive layouts |
 | `app.js` | Website interactions |
 | `hero-mesh.mjs` | Interactive hero animation |
+| `generate-visuals.mjs` | Generates the static headset and focus-area SVGs |
 | `conference.json` | Registration and submission dates |
 | `server.py` | Local backend |
 | `production.py` | Production backend |
@@ -56,6 +57,8 @@ node build.mjs
 ```
 
 Use a separate database through `SIITS_DB` when manually testing submissions. Leave SMTP unset during local development.
+
+Run `node generate-visuals.mjs` after editing the headset or focus-area geometry to refresh the SVG assets.
 
 ## Deployment
 

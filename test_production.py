@@ -42,7 +42,16 @@ class ProductionTest(unittest.TestCase):
         status, headers, response = self.call('/healthz')
         self.assertEqual((status, response), (200, {'status': 'ok'}))
         self.assertEqual(headers['Cache-Control'], 'no-store')
-        self.assertEqual(self.call('/api/entries')[0], 401)
+        self.assertEqual(self.call('/api/availability')[0], 200)
+        for path, method in (
+            ('/api/entries', 'GET'), ('/api/export.xlsx', 'GET'),
+            ('/api/export/rsvps.csv', 'GET'), ('/api/export/proposals.csv', 'GET'),
+            ('/api/posters/1/pdf', 'GET'), ('/api/entries/rsvps/1', 'PATCH'),
+            ('/api/entries/proposals/1', 'PATCH'),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.call(path, method)[0], 404)
+                self.assertEqual(self.call(path, method, HTTP_AUTHORIZATION='Bearer fixture-key')[0], 404)
         self.assertEqual(self.call('/audit.sqlite3')[0], 404)
         self.assertEqual(self.call('/backups/archive.sqlite3')[0], 404)
         with patch.object(server, 'DB', self.folder / 'missing'):
@@ -64,7 +73,7 @@ class ProductionTest(unittest.TestCase):
             self.assertEqual(status, 201)
             self.assertTrue(result['saved'])
             self.assertEqual(self.call('/api/rsvps', 'POST', form)[0], 409)
-        _, _, entries = self.call('/api/entries', HTTP_AUTHORIZATION='Bearer fixture-key')
+        entries = server.entries()
         self.assertEqual(entries['rsvps'][0]['reference'], result['reference'])
 
     def test_backup_restore_active_database_and_no_overwrite(self):

@@ -278,6 +278,7 @@ class Routes:
             '/logo.svg': ('logo.svg', 'image/svg+xml'),
             '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
             '/hero-headset.svg': ('hero-headset.svg', 'image/svg+xml'),
+            '/focus-visuals.svg': ('focus-visuals.svg', 'image/svg+xml'),
             '/hero-mesh.mjs': ('hero-mesh.mjs', 'text/javascript; charset=utf-8'),
             '/styles.css': ('styles.css', 'text/css; charset=utf-8'),
             '/robots.txt': ('robots.txt', 'text/plain; charset=utf-8'),
@@ -429,6 +430,14 @@ class Routes:
 
 class Handler(Routes, BaseHTTPRequestHandler):
     timeout = 20
+
+    def organizer(self):
+        if not all(ipaddress.ip_address(address).is_loopback for address in (
+            self.server.server_address[0], self.client_address[0], self.client_ip()
+        )):
+            self.result(404, error='Not found.')
+            return False
+        return super().organizer()
 
     def reply(self, status, body, content_type='application/json', filename=None):
         self.send_response(status)
